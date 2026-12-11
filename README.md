@@ -1,0 +1,116 @@
+# 10주차 실습 자료 (교수용 — 정답 포함)
+
+**TICKET-061 — 판 기록이 남는다**
+
+판 안에서 일어난 일(누가 언제 무엇을 먹었나, 선두가 언제 바뀌었나)을 **MongoDB 판 로그**로 남깁니다.
+판 결과(누가 몇 점)의 원본은 MySQL, 판 안의 사건 기록의 원본은 MongoDB, 랭킹은 Redis(빠른 사본).
+학생에게는 `W10_Student.zip` 을 배포하세요. 8 · 9주차 부분(MySQL 저장 · Redis 랭킹)은 **완성본**입니다.
+
+---
+
+## 구성
+
+| 폴더 | 내용 | 학생이 고치나 |
+|---|---|---|
+| `Database/` | 9주차와 같음 (00_setup · 01_check · 02/03 bench) | 실행만 |
+| `MongoLab` | **예제 M** — MongoDB 를 C# 으로 9단계 (완성본) | 읽기만 |
+| `RedisLab` · `SqlLab` | 9 · 8주차 예제 (복습용) | 읽기만 |
+| `BattleArenaServer` | 게임 서버. MongoDB 부분에 TODO 6개 | ★ |
+| `TestClient` · `CheatClient` · `BattleArenaClient_v5` | 9주차와 같음 | 실행만 |
+
+---
+
+## 수업 전 준비
+
+1. **MongoDB Community Server 설치** (Windows msi) — <https://www.mongodb.com/try/download/community>
+   - 설치 중 "Install MongoD as a Service" 를 켜 두면 Windows 서비스(MongoDB)로 포트 27017 에서 켜져 있습니다.
+   - **MongoDB Compass**(GUI)를 같이 설치하면 Workbench 역할 + 화면 아래 mongosh(셸)를 쓸 수 있습니다.
+2. MySQL(서비스 MySQL84) · Redis(서비스 Redis) 가 켜져 있는지 확인 — 없어도 서버는 뜹니다
+3. `BattleArenaServer/dbsettings.json` 에 `"Mongo": "mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=3000"` 확인
+4. `BattleArena.sln` → NuGet 복원 (MongoDB.Driver 3.14.1 추가)
+5. MongoLab 실행 → 1번에서 `{ "ok" : 1.0 }` 이 나오면 준비 끝
+
+> 확인은 **MongoDB 8.0.23 (리눅스)** + MongoDB.Driver 3.14.1 + mongosh 2.14.3 으로 했습니다. Windows 설치판 · Compass 는 돌려 보지 못했으니 실습실 PC 한 대에서 MongoLab 1~9 를 먼저 돌려 보세요.
+> MongoDB 는 SQL 처럼 미리 만들 것이 없습니다. 데이터베이스(battlearena) · 컬렉션(match_logs)은 처음 넣을 때 생기고, 인덱스는 서버가 시작할 때 만듭니다.
+
+---
+
+## TODO 6개와 정답 위치
+
+| # | 파일 | 내용 | MongoDB → C# | 난이도 |
+|---|---|---|---|---|
+| 1 | `Mongo/MongoStore.cs` | 연결 · ping | `new MongoClient` · `GetDatabase` · `RunCommandAsync(ping)` | ★ |
+| 2 | `Mongo/MatchLogRepository.cs` | 판 로그 넣기 | `InsertOneAsync` | ★ |
+| 3 | 〃 | 이 닉네임의 최근 판 n개 | `Filter.Eq("players.nickname", …)` · `SortByDescending` · `Limit` | ★★ |
+| 4 | 〃 | 판 번호로 찾기 | `Find(x => x.MatchId == id).FirstOrDefaultAsync()` (없으면 null) | ★ |
+| 5 | `Db/SaveQueue.cs` | MySQL 저장 뒤 판 로그 저장 | `MatchLog.From(m, matchId)` → TODO 2, 예외는 안에서 | ★★ |
+| 6 | `ClientSession.cs` | 로그인 인사에 지난 판 기록 | TODO 3 (n = 1) → 내 기록 찾기 | ★★ |
+
+정답은 이 폴더의 같은 파일, TODO 주석 바로 아래에 있습니다.
+학생 버전은 TODO 를 비워 둔 상태로도 빌드 · 실행됩니다. MongoDB 부분이 비어 있으면 판 로그만 남지 않습니다.
+
+| 채운 것 | 서버 로그 |
+|---|---|
+| 없음 | `[Mongo] TODO 1 이 아직 비어 있습니다. MongoDB 없이 시작합니다.` |
+| 1 | `[Mongo] 연결 성공 — battlearena` / 판 끝 `[로그] TODO 5 가 비어 있습니다` |
+| 1 · 2 · 5 | 판 끝 `[로그] 1판 → MongoDB (사건 3개 · _id 6b09…)` |
+| 1 ~ 5 | 서버 창 `log 홍길동` · `replay 4` |
+| 1 ~ 6 | 접속 인사 `… · 전체 2위 · 지난 판 1위 (1점 · 보석 0개)` |
+
+## 서버 콘솔 명령 (추가)
+
+- `log 닉네임` — 그 사람의 최근 판 5개 (MongoDB)
+- `replay 판번호` — 그 판에 일어난 일을 시간순으로 (MongoDB). 판번호는 MySQL `matches.id`
+
+---
+
+## 판 로그 문서 (실제 저장된 모양 — mongosh `db.match_logs.findOne()`)
+
+```
+{ _id: ObjectId('6b09278ce6357233c8066f62'), match_id: Long('4'), round_no: 1,
+  started_at: ISODate('2026-11-27T06:47:32.732Z'), ended_at: ISODate('2026-11-27T06:47:40.771Z'),
+  players: [ { db_id: 1, nickname: '홍길동', score: 2, ranking: 1, coins: 2, gems: 0 },
+             { db_id: 2, nickname: '김철수', score: 0, ranking: 2, coins: 0, gems: 0 } ],
+  events:  [ { t: 7.6, type: 'pickup', who: '홍길동', item: 'coin', points: 1, x: 2, y: 4 },
+             { t: 7.6, type: 'lead',   who: '홍길동', score: 1 },
+             { t: 7.7, type: 'pickup', who: '홍길동', item: 'coin', points: 1, x: 1, y: 5 } ] }
+```
+
+인덱스 : `uq_match_id` (match_id, unique) · `ix_player_recent` (players.nickname, ended_at -1) — "최근 판" 질문이 IXSCAN 으로 도는 것 확인.
+
+---
+
+## 실제로 돌려서 확인한 것
+
+MongoDB 8.0.23 · MongoDB.Driver 3.14.1 · mongosh 2.14.3 + Redis 3.0.7 + MySQL 8.0.46 + .NET 8.
+
+| 확인 | 결과 |
+|---|---|
+| 서버 시작 | `[Mongo] 연결 성공 — battlearena` · `[Mongo] 판 로그 0개` |
+| 봇 2명 × 2판 | 판마다 `[저장]` → `[랭킹]` → `[로그] N판 → MongoDB (사건 N개 · _id …)` |
+| `log 홍길동` · `replay 4` | 최근 판 목록 · 사건 시간순 출력 |
+| 다시 접속 | `… 전체 2위 · 지난 판 1위 (1점 · 보석 0개)` |
+| 게임 중 MongoDB 끄기 → 켜기 | `[로그] MongoDB 저장 실패 (판 결과는 MySQL 에 저장됨) : TimeoutException` (약 3초) → 켜면 다음 판부터 다시 저장 |
+| 학생 버전 (TODO 전부 빈 상태) | 빌드 · 실행 · 판 저장 · 랭킹 정상, 판 로그만 없음 |
+| MongoLab 1~9 | 전부 실행 (아래 함정들 포함) |
+
+---
+
+## 수업 중 나올 만한 함정
+
+- **serverSelectionTimeoutMS 를 안 붙임** — 기본 30초. MongoDB 가 꺼져 있으면 판 저장 작업자가 판마다 30초씩 기다립니다. (붙이면 3초 — 확인)
+- **`new MongoClient` 가 성공했으니 연결된 줄 앎** — 실제 연결은 첫 명령 때. 그래서 TODO 1 에서 ping 을 보냅니다.
+- **C# 클래스에 없는 칸이 문서에 있으면 FormatException** — `[BsonIgnoreExtraElements]` (MongoLab 7번, 실제 메시지 : `Element 'x' does not match any field or property of class …`)
+- **필터를 문자열로 조립** — `"{ nickname: " + 입력 + " }"` 에 `{ $ne: '' }` → 전원 (MongoLab 8번). Builders / 람다로.
+- **"players.nickname" 을 "players.Nickname" 으로 씀** — 문서의 칸 이름(소문자 nickname, `[BsonElement]`)을 써야 합니다. 대소문자 다르면 0개.
+- **TODO 5 에서 예외를 밖으로 던짐** — 9주차와 같은 이유. 재시도 루프가 "저장 실패" 로 착각.
+- **같은 match_id 를 두 번 넣음** — `MongoWriteException` · DuplicateKey · 11000 (MySQL 1062 자리). 서버는 잡아서 "이미 있습니다" 로 넘어갑니다.
+- **시간이 9시간 차이** — MongoDB 는 UTC 로 저장합니다(`ISODate(…Z)`). 화면에 보일 때 `ToLocalTime()`.
+
+---
+
+## 참고 — 검증용 빌드에 대해
+
+자료 제작 환경에서 NuGet 이 막혀 있어 MongoDB.Driver 3.14.1 · MongoDB.Bson · DnsClient 를 GitHub 소스(같은 버전 태그)로 빌드해서 확인했습니다.
+압축 기능(zstd · snappy · zlib) 라이브러리 세 개만 빌드용 대체물을 넣었습니다 — 수업 코드는 압축을 켜지 않습니다. 수업 PC 에서는 NuGet 정식 패키지가 복원됩니다.
+MongoDB 서버는 conda-forge 의 mongodb 8.0.23 리눅스 빌드, mongosh 는 npm 2.14.3 으로 확인했습니다.
