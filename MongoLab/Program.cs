@@ -29,7 +29,7 @@ namespace MongoLab
     ///
     ///  ── 먼저 할 것 ──
     ///      MongoDB 서버를 켜 둡니다 (기본 포트 27017). 설치하면 서비스 MongoDB 로 켜져 있습니다.
-    ///      이 연습장은 battlearena_lab 데이터베이스만 씁니다. 게임 서버(battlearena)는 건드리지 않습니다.
+    ///      이 연습장은 halligalli_lab 데이터베이스만 씁니다. 게임 서버(halligalli)는 건드리지 않습니다.
     /// ═══════════════════════════════════════════════════════════
     /// </summary>
     public static class Program
@@ -42,7 +42,7 @@ namespace MongoLab
 
         // ★ MongoClient 는 하나 — 안에 커넥션 풀이 있어서 끝까지 같이 씁니다 (Redis 의 ConnectionMultiplexer 처럼)
         private static readonly MongoClient _client = new MongoClient(MONGO);
-        private static readonly IMongoDatabase _db = _client.GetDatabase("battlearena_lab");
+        private static readonly IMongoDatabase _db = _client.GetDatabase("halligalli_lab");
 
         public static async Task Main()
         {
@@ -104,7 +104,7 @@ namespace MongoLab
         //   mongosh                           C#
         //   ───────────────────────────────   ─────────────────────────────────────────────
         //   (mongosh 실행)                     new MongoClient(주소)        ← 아직 안 붙음
-        //   use battlearena_lab                client.GetDatabase("battlearena_lab")
+        //   use halligalli_lab                client.GetDatabase("halligalli_lab")
         //   db.runCommand({ ping: 1 })         db.RunCommandAsync<BsonDocument>(new BsonDocument("ping", 1))
         //
         //   ★ new MongoClient 는 연결을 "약속" 만 합니다. 첫 명령을 보낼 때 진짜 붙습니다.

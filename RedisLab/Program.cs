@@ -28,7 +28,7 @@ namespace RedisLab
     ///
     ///  ── 먼저 할 것 ──
     ///      Redis 서버를 켜 둡니다. 기본 포트 6379. (MSOpenTech Redis 는 설치하면 서비스로 켜져 있습니다)
-    ///      이 연습장은 lab: 으로 시작하는 키만 씁니다. 게임 서버 키(ba:)는 건드리지 않습니다.
+    ///      이 연습장은 lab: 으로 시작하는 키만 씁니다. 게임 서버 키(hg:)는 건드리지 않습니다.
     /// ═══════════════════════════════════════════════════════════
     /// </summary>
     public static class Program
@@ -43,8 +43,8 @@ namespace RedisLab
 
         /// <summary>8번 속도 비교에서만 씁니다 (8주차 SqlLab 과 같은 계정)</summary>
         private const string MYSQL =
-            "Server=127.0.0.1;Port=3306;Database=battlearena_game;" +
-            "User ID=ba_server;Password=ba-server-2026;";
+            "Server=127.0.0.1;Port=3307;Database=halligalli_game;" +
+            "User ID=hg_server;Password=hg-server-2026;";
 
         // ★ 연결은 하나 — 프로그램이 끝날 때까지 같이 씁니다
         private static ConnectionMultiplexer _mux = null!;

@@ -31,7 +31,7 @@ namespace SqlLab
     ///
     ///  ── 먼저 할 것 ──
     ///      Database/00_setup.sql 을 Workbench 에서 root 로 실행
-    ///      (battlearena_game DB 와 ba_server 계정이 만들어집니다)
+    ///      (halligalli_game DB 와 hg_server 계정이 만들어집니다)
     /// ═══════════════════════════════════════════════════════════
     /// </summary>
     public static class Program
@@ -40,8 +40,8 @@ namespace SqlLab
         /// 연결 문자열 — "어디에, 누구로, 어떤 DB 에" 를 한 줄로 적은 것
         ///
         ///   Server    MySQL 이 있는 곳 (7주차 Workbench 접속의 Host)
-        ///   Port      3306
-        ///   Database  USE battlearena_game; 과 같은 뜻
+        ///   Port      3307
+        ///   Database  USE halligalli_game; 과 같은 뜻
         ///   User ID   ★ root 가 아니라 게임 서버 전용 계정
         ///   Password  00_setup.sql 에서 정한 비밀번호
         ///
@@ -49,8 +49,8 @@ namespace SqlLab
         ///   실제 게임 서버는 dbsettings.json 에 따로 두고 GitHub 에 올리지 않습니다.
         /// </summary>
         private const string CONN =
-            "Server=127.0.0.1;Port=3306;Database=battlearena_game;" +
-            "User ID=ba_server;Password=ba-server-2026;";
+            "Server=127.0.0.1;Port=3307;Database=halligalli_game;" +
+            "User ID=hg_server;Password=hg-server-2026;";
 
         public static async Task Main()
         {
@@ -132,7 +132,7 @@ namespace SqlLab
             Console.WriteLine($"  MySQL 버전   : {version}");
             Console.WriteLine($"  접속한 계정  : {user}");
             Console.WriteLine();
-            Console.WriteLine("  → root 가 아니라 ba_server 로 접속했습니다.");
+            Console.WriteLine("  → root 가 아니라 hg_server 로 접속했습니다.");
             Console.WriteLine("    이 계정은 SELECT · INSERT · UPDATE 만 할 수 있습니다.");
         }
 
@@ -584,7 +584,7 @@ namespace SqlLab
         //
         //   ※ 실패 모드에서 에러 번호가 1452 가 아니라 1216 으로 나옵니다.
         //     둘 다 "외래키 때문에 못 넣음" 입니다. root 로 Workbench 에서 하면 1452,
-        //     권한을 줄인 ba_server 로 하면 제약 이름 같은 자세한 내용을 숨긴 1216 이 나옵니다.
+        //     권한을 줄인 hg_server 로 하면 제약 이름 같은 자세한 내용을 숨긴 1216 이 나옵니다.
         //   그래서 셋을 하나로 묶습니다.
         //
         //     SQL                      C#

@@ -93,10 +93,10 @@ namespace TestClient
         public static async Task Main()
         {
             Console.OutputEncoding = Encoding.UTF8;
-            Console.Title = "배틀아레나 테스트 클라이언트";
+            Console.Title = "할리갈리 테스트 클라이언트";
 
             Console.WriteLine("╔══════════════════════════════════════════╗");
-            Console.WriteLine("║   배틀아레나 콘솔 테스트 클라이언트         ║");
+            Console.WriteLine("║   할리갈리 콘솔 테스트 클라이언트         ║");
             Console.WriteLine("║   TICKET-021  서버가 심판이 된다           ║");
             Console.WriteLine("╚══════════════════════════════════════════╝");
             Console.WriteLine();

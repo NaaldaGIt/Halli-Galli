@@ -3,7 +3,7 @@
 --
 --  서버를 켜고 판을 한두 번 돌린 뒤, 한 문장씩 실행하세요.
 -- ════════════════════════════════════════════════════════════
-USE battlearena_game;
+USE halligalli_game;
 
 -- 1. 최근 판 5개
 SELECT id, started_at, ended_at

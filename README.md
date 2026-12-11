@@ -1,4 +1,37 @@
-# 10주차 실습 자료 (교수용 — 정답 포함)
+# 할리갈리 게임 서버
+
+현재 단계는 수업 코드의 프로젝트 이름과 DB 연결 대상을 할리갈리로 변경한 상태입니다.
+카드 뒤집기, 종 판정, 카드 분배, 승패 규칙은 아직 구현하지 않았으며, 현재 게임 루프는 기존 이동·아이템·점수 방식입니다.
+스키마 PPT의 카드 게임 테이블 전환도 게임 규칙 구현과 함께 진행해야 합니다.
+
+## 실행 및 DB 연결
+
+- 솔루션: `HalliGalli.sln`
+- 서버: `HalliGalliServer/HalliGalliServer.csproj`
+- Unity 클라이언트: `HalliGalliClient` (Unity 6000.0.23f1)
+- MySQL: `127.0.0.1:3307`, DB `halligalli_game`, 계정 `hg_server`
+- MongoDB: `127.0.0.1:27017`, DB `halligalli`, 컬렉션 `match_logs`
+- Redis: `127.0.0.1:6379`, 랭킹 키 `hg:rank:best`
+
+MySQL에서 `Database/00_setup.sql`의 `CHANGE_ME`를 실제 비밀번호로 바꿔 실행합니다.
+동일한 비밀번호를 `HalliGalliServer/dbsettings.json`에 설정합니다.
+이 SQL은 기존 데이터를 삭제하지 않으며, 이미 존재하는 계정의 비밀번호도 변경하지 않습니다.
+현재 DB 구조는 실행 코드와의 호환을 위해 `players`, `matches`, `match_results`를 사용합니다.
+
+```powershell
+dotnet build HalliGalli.sln
+dotnet run --project HalliGalliServer
+```
+
+Unity Hub에서 `HalliGalliClient`를 열고 `Assets/Scenes/Main.unity`를 실행합니다.
+다른 PC에서는 MySQL 설치 포트에 맞게 설정을 수정합니다. 기말 제출 기본 포트는 3306입니다.
+`dbsettings.json`은 비밀번호가 들어 있으므로 Git에 포함하지 않습니다.
+
+## 수업 예제 참고
+
+아래 내용은 기반 코드의 실습 설명입니다. 할리갈리 규칙 구현 완료나 현재 PC의 실행 검증 결과를 뜻하지 않습니다.
+
+### 10주차 실습 자료 (정답 포함)
 
 **TICKET-061 — 판 기록이 남는다**
 
@@ -15,8 +48,8 @@
 | `Database/` | 9주차와 같음 (00_setup · 01_check · 02/03 bench) | 실행만 |
 | `MongoLab` | **예제 M** — MongoDB 를 C# 으로 9단계 (완성본) | 읽기만 |
 | `RedisLab` · `SqlLab` | 9 · 8주차 예제 (복습용) | 읽기만 |
-| `BattleArenaServer` | 게임 서버. MongoDB 부분에 TODO 6개 | ★ |
-| `TestClient` · `CheatClient` · `BattleArenaClient_v5` | 9주차와 같음 | 실행만 |
+| `HalliGalliServer` | 게임 서버. MongoDB 부분에 TODO 6개 | ★ |
+| `TestClient` · `CheatClient` · `HalliGalliClient` | 9주차와 같음 | 실행만 |
 
 ---
 
@@ -26,12 +59,12 @@
    - 설치 중 "Install MongoD as a Service" 를 켜 두면 Windows 서비스(MongoDB)로 포트 27017 에서 켜져 있습니다.
    - **MongoDB Compass**(GUI)를 같이 설치하면 Workbench 역할 + 화면 아래 mongosh(셸)를 쓸 수 있습니다.
 2. MySQL(서비스 MySQL84) · Redis(서비스 Redis) 가 켜져 있는지 확인 — 없어도 서버는 뜹니다
-3. `BattleArenaServer/dbsettings.json` 에 `"Mongo": "mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=3000"` 확인
-4. `BattleArena.sln` → NuGet 복원 (MongoDB.Driver 3.14.1 추가)
+3. `HalliGalliServer/dbsettings.json` 에 `"Mongo": "mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=3000"` 확인
+4. `HalliGalli.sln` → NuGet 복원 (MongoDB.Driver 3.14.1 추가)
 5. MongoLab 실행 → 1번에서 `{ "ok" : 1.0 }` 이 나오면 준비 끝
 
 > 확인은 **MongoDB 8.0.23 (리눅스)** + MongoDB.Driver 3.14.1 + mongosh 2.14.3 으로 했습니다. Windows 설치판 · Compass 는 돌려 보지 못했으니 실습실 PC 한 대에서 MongoLab 1~9 를 먼저 돌려 보세요.
-> MongoDB 는 SQL 처럼 미리 만들 것이 없습니다. 데이터베이스(battlearena) · 컬렉션(match_logs)은 처음 넣을 때 생기고, 인덱스는 서버가 시작할 때 만듭니다.
+> MongoDB 는 SQL 처럼 미리 만들 것이 없습니다. 데이터베이스(halligalli) · 컬렉션(match_logs)은 처음 넣을 때 생기고, 인덱스는 서버가 시작할 때 만듭니다.
 
 ---
 
@@ -52,7 +85,7 @@
 | 채운 것 | 서버 로그 |
 |---|---|
 | 없음 | `[Mongo] TODO 1 이 아직 비어 있습니다. MongoDB 없이 시작합니다.` |
-| 1 | `[Mongo] 연결 성공 — battlearena` / 판 끝 `[로그] TODO 5 가 비어 있습니다` |
+| 1 | `[Mongo] 연결 성공 — halligalli` / 판 끝 `[로그] TODO 5 가 비어 있습니다` |
 | 1 · 2 · 5 | 판 끝 `[로그] 1판 → MongoDB (사건 3개 · _id 6b09…)` |
 | 1 ~ 5 | 서버 창 `log 홍길동` · `replay 4` |
 | 1 ~ 6 | 접속 인사 `… · 전체 2위 · 지난 판 1위 (1점 · 보석 0개)` |
@@ -86,7 +119,7 @@ MongoDB 8.0.23 · MongoDB.Driver 3.14.1 · mongosh 2.14.3 + Redis 3.0.7 + MySQL 
 
 | 확인 | 결과 |
 |---|---|
-| 서버 시작 | `[Mongo] 연결 성공 — battlearena` · `[Mongo] 판 로그 0개` |
+| 서버 시작 | `[Mongo] 연결 성공 — halligalli` · `[Mongo] 판 로그 0개` |
 | 봇 2명 × 2판 | 판마다 `[저장]` → `[랭킹]` → `[로그] N판 → MongoDB (사건 N개 · _id …)` |
 | `log 홍길동` · `replay 4` | 최근 판 목록 · 사건 시간순 출력 |
 | 다시 접속 | `… 전체 2위 · 지난 판 1위 (1점 · 보석 0개)` |

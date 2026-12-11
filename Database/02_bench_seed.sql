@@ -5,7 +5,7 @@
 --  닉네임은 bot000001 ~ bot100000, 점수는 0 ~ 9999 사이 무작위.
 --  끝나면 03_bench_clean.sql 로 지웁니다.
 -- ════════════════════════════════════════════════════════════
-USE battlearena_game;
+USE halligalli_game;
 
 -- 재귀 CTE 는 기본 1000단계까지라 늘려 줍니다 (이 접속에서만)
 SET SESSION cte_max_recursion_depth = 200000;
