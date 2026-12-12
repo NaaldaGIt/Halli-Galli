@@ -7,6 +7,7 @@ namespace HalliGalliServer
         public const int LOGIN = 1;
         public const int CHAT  = 2;
         public const int REVEAL = 3;
+        public const int BELL = 4;
 
         // 서버 → 클라이언트
         public const int WELCOME    = 11;

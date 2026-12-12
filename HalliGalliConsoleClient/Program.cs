@@ -9,10 +9,12 @@ internal static class Program
 {
     private const int TcpPort = 7777;
     private const int Login = 1, Welcome = 11, LoginFailed = 13;
-    private const int Reveal = 3, TableNotice = 50, CardsDealt = 51, TableState = 52;
-    private record Row(int PlayerId, string Nickname, string Face, int Remaining);
+    private const int Reveal = 3, Bell = 4, TableNotice = 50, CardsDealt = 51, TableState = 52;
+    private record Row(int PlayerId, string Nickname, string Face, int Remaining, bool Eliminated);
     private record Reply(int Type, int UserId, int PlayerId, string? Nickname, string? Message,
-                         long MatchId, int PlayerCount, int CardCount, int TurnPlayerId, Row[]? Players);
+                         long MatchId, long BoardVersion, int PlayerCount, int CardCount, int TurnPlayerId, Row[]? Players,
+                         string? LastSurvivor);
+    private static volatile Reply? _displayed;
 
     public static async Task<int> Main()
     {
@@ -25,7 +27,7 @@ internal static class Program
             return 1;
         }
 
-        using var client = new TcpClient();
+        using var client = new TcpClient { NoDelay = true };
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -71,10 +73,10 @@ internal static class Program
     private static async Task SendAsync(NetworkStream stream, object packet, CancellationToken token)
     {
         byte[] body = JsonSerializer.SerializeToUtf8Bytes(packet);
-        byte[] header = new byte[4];
-        BinaryPrimitives.WriteInt32LittleEndian(header, body.Length);
-        await stream.WriteAsync(header, token);
-        await stream.WriteAsync(body, token);
+        byte[] frame = new byte[4 + body.Length];
+        BinaryPrimitives.WriteInt32LittleEndian(frame, body.Length);
+        body.CopyTo(frame, 4);
+        await stream.WriteAsync(frame, token);
     }
 
     private static async Task<Reply> ReceiveAsync(NetworkStream stream, CancellationToken token)
@@ -93,6 +95,7 @@ internal static class Program
     {
         if (!Console.IsOutputRedirected) Console.Clear();
         Console.WriteLine($"판 {state.MatchId}  |  나: {nickname}  |  남은 카드: {state.CardCount}장");
+        if (state.Message != null) Console.WriteLine(state.Message);
         Console.WriteLine();
         foreach (var row in state.Players!)
         {
@@ -100,7 +103,7 @@ internal static class Program
             if (active) Console.ForegroundColor = ConsoleColor.Green;
             try
             {
-                Console.WriteLine($"{row.Nickname} : {(row.Face.Length == 0 ? "-" : row.Face)}");
+                Console.WriteLine($"{row.Nickname} : {(row.Face.Length == 0 ? "-" : row.Face)}{(row.Eliminated ? " [탈락]" : "")}");
             }
             finally
             {
@@ -108,7 +111,7 @@ internal static class Program
             }
         }
         Console.WriteLine();
-        Console.WriteLine(state.TurnPlayerId == 0 ? "모든 카드를 뒤집었습니다." : "초록색으로 표시된 플레이어 차례입니다.");
+        Console.WriteLine(state.LastSurvivor != null ? $"최후 생존자: {state.LastSurvivor}" : "초록색으로 표시된 플레이어 차례입니다.");
         Console.WriteLine("R 카드 내기  |  F 종 치기  |  Q 종료");
     }
 
@@ -119,7 +122,10 @@ internal static class Program
             var packet = await ReceiveAsync(stream, token);
             if (packet.Type == TableNotice) Console.WriteLine(packet.Message);
             if (packet.Type is CardsDealt or TableState && packet.Players != null)
+            {
                 RenderTable(packet, nickname);
+                _displayed = packet;
+            }
         }
     }
     private static async Task ReadInputAsync(NetworkStream stream, string? nickname)
@@ -130,15 +136,20 @@ internal static class Program
         {
             while (!receiving.IsCompleted)
             {
-                if (!Console.KeyAvailable)
-                {
-                    await Task.Delay(15);
-                    continue;
-                }
-                switch (Console.ReadKey(intercept: true).Key)
+                var key = Task.Run(() => Console.ReadKey(intercept: true).Key);
+                if (await Task.WhenAny(receiving, key) == receiving) break;
+                switch (await key)
                 {
                     case ConsoleKey.R: await SendAsync(stream, new { Type = Reveal }, stop.Token); break;
-                    case ConsoleKey.F: Console.WriteLine("[F] 종 치기 입력"); break;
+                    case ConsoleKey.F:
+                        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                        var state = _displayed;
+                        await SendAsync(stream, new
+                        {
+                            Type = Bell, ClientTimestamp = timestamp,
+                            MatchId = state?.MatchId, BoardVersion = state?.BoardVersion
+                        }, stop.Token);
+                        break;
                     case ConsoleKey.Q: return;
                 }
             }

@@ -32,6 +32,11 @@ public sealed class LogEvent
     [BsonElement("card_type_id"), BsonIgnoreIfNull] public int? CardTypeId { get; set; }
     [BsonElement("action"), BsonIgnoreIfNull] public string? Action { get; set; }
     [BsonElement("result"), BsonIgnoreIfNull] public string? Result { get; set; }
+    [BsonElement("client_timestamp_ms"), BsonIgnoreIfNull] public long? ClientTimestamp { get; set; }
+    [BsonElement("server_received_at"), BsonIgnoreIfNull] public DateTime? ReceivedAt { get; set; }
+    [BsonElement("server_ticks"), BsonIgnoreIfNull] public long? ServerTicks { get; set; }
+    [BsonElement("input_order"), BsonIgnoreIfNull] public long? InputOrder { get; set; }
+    [BsonElement("board_version"), BsonIgnoreIfNull] public long? BoardVersion { get; set; }
     [BsonElement("card_delta"), BsonIgnoreIfNull] public int? CardDelta { get; set; }
     [BsonElement("card_count_after"), BsonIgnoreIfNull] public int? CardCountAfter { get; set; }
 }

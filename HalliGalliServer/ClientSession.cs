@@ -121,7 +121,11 @@ namespace HalliGalliServer
                     // null이면 연결이 끊긴 것
                     if (json == null) break;
 
-                    Console.WriteLine($"[수신] ID:{PlayerId}  {json}");
+                    if (LoggedIn)
+                    {
+                        GameServer.Instance.Table.Receive(this, json);
+                        continue;
+                    }
 
                     // 패킷 처리
                     await HandlePacketAsync(json);
@@ -152,9 +156,6 @@ namespace HalliGalliServer
             {
                 case PacketType.LOGIN:
                     await HandleLoginAsync(json);
-                    break;
-                case PacketType.REVEAL:
-                    if (LoggedIn) GameServer.Instance.Table.Reveal(this);
                     break;
 
                 default:
