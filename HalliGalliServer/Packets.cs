@@ -6,10 +6,14 @@ namespace HalliGalliServer
         // 클라이언트 → 서버
         public const int LOGIN = 1;
         public const int CHAT  = 2;
+        public const int REVEAL = 3;
 
         // 서버 → 클라이언트
         public const int WELCOME    = 11;
         public const int LOGIN_FAILED = 13;
+        public const int TABLE_NOTICE = 50;
+        public const int CARDS_DEALT = 51;
+        public const int TABLE_STATE = 52;
         public const int CHAT_ECHO  = 12;
         public const int PLAYER_IN  = 20;
         public const int PLAYER_OUT = 21;

@@ -47,7 +47,13 @@ namespace HalliGalliServer
             Array.Copy(body, 0, packet, header.Length, body.Length);
 
             // 4. 전송
-            await socket.SendAsync(packet, SocketFlags.None);
+            int sent = 0;
+            while (sent < packet.Length)
+            {
+                int n = await socket.SendAsync(packet.AsMemory(sent), SocketFlags.None);
+                if (n == 0) throw new System.IO.EndOfStreamException();
+                sent += n;
+            }
         }
 
         // ═══════════════════════════════════════

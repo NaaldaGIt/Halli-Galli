@@ -1,8 +1,10 @@
 # 할리갈리 게임 서버
 
 닉네임으로 로그인하면 MySQL에서 계정을 생성하거나 기존 user_id를 반환합니다. 암호 인증은 없습니다. 같은 계정으로 동시에 접속할 수 없습니다.
-카드 뒤집기, 종 판정, 카드 분배, 승패 규칙은 아직 구현하지 않았으며, 현재 게임 루프는 기존 이동·아이템·점수 방식입니다.
-이동 예제의 점수는 카드 경기 결과로 저장하지 않습니다. 과일과 카드별 매수는 아직 정하지 않아 초기 데이터는 비어 있습니다.
+서로 다른 계정 4명이 로그인하면 서버가 MySQL에서 56장을 읽어 섞고 한 명당 14장씩 나눕니다.
+각 기호(`%`, `@`, `#`, `&`)의 과일 수 1~5개에 해당하는 카드는 각각 5, 3, 3, 2, 1장입니다.
+카드 순서는 서버에만 보관합니다. 로그인 순서로 차례가 돌아가며 남은 카드가 없는 사람은 건너뜁니다. 추가 접속자는 대기합니다.
+참가자가 나가면 해당 판은 중단되며, 다시 4명이 모이면 새 판을 시작합니다. 종 판정은 아직 구현하지 않았습니다.
 
 ## 실행 및 DB 연결
 
@@ -18,6 +20,7 @@ MySQL에서 `Database/00_setup.sql`의 `CHANGE_ME`를 실제 비밀번호로 바
 이 SQL은 기존 데이터를 삭제하지 않으며, 이미 존재하는 계정의 비밀번호도 변경하지 않습니다.
 기존 점수 DB에서 전환할 때는 서버를 중지하고 관리자 계정으로 `Database/migrate_score_to_cards.sql`을 한 번만 실행합니다. 이미 전환한 DB에는 다시 실행하지 않습니다.
 기존 테이블은 `halligalli_score_backup`에 보존합니다. 새 테이블은 players, fruits, card_types, matches, match_players입니다.
+설치 또는 전환 후 `Database/04_seed_cards.sql`을 실행해 과일 4종과 카드 정의 20개를 등록하세요.
 로그인에 MySQL이 필요합니다. TCP 7777로 Type 1과 Nickname을 보내면 성공 시 Type 11, UserId, PlayerId, Nickname, Wins, Message를 받습니다. 실패는 Type 13입니다. Unity에서 실행 인자 `-nick 이름`으로 같은 계정에 다시 접속할 수 있습니다.
 Redis는 완료한 판의 누적 승수를 user_id별로 저장하며 서버 시작과 재연결 시 복구합니다. 완료된 판이 없으면 키도 없습니다. Redis는 별도로 실행하세요.
 MongoDB의 match_logs에 서버가 match_id와 players.user_id 인덱스를 만듭니다. 새 환경에서는 서버를 한 번 실행한 뒤 W10 폴더에서 mongosh로 아래 명령을 실행해 필드 검증을 적용합니다.
@@ -30,6 +33,12 @@ db.getSiblingDB("halligalli").runCommand({collMod:"match_logs", validator:JSON.p
 dotnet build HalliGalli.sln
 dotnet run --project HalliGalliServer
 ```
+
+콘솔 클라이언트는 서버 실행 후 별도 터미널에서 `dotnet run --project HalliGalliConsoleClient`로 시작합니다.
+닉네임을 입력하고 Enter를 누르면 로그인합니다. R은 카드 공개 요청(Type 3)만 보냅니다.
+서버가 참가 여부, 차례, 남은 카드를 검사하고 분배 시(Type 51)와 공개 직후(Type 52)에 네 명의 공개 카드와 다음 차례를 동기화합니다.
+콘솔은 현재 차례를 초록색으로 표시합니다. F는 입력만 표시하며 Q로 종료합니다.
+기존 수업용 `TestClient`는 그대로 사용할 수 있습니다.
 
 Unity Hub에서 `HalliGalliClient`를 열고 `Assets/Scenes/Main.unity`를 실행합니다.
 다른 PC에서는 MySQL 설치 포트에 맞게 설정을 수정합니다. 기말 제출 기본 포트는 3306입니다.

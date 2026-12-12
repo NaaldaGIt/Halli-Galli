@@ -153,6 +153,9 @@ namespace HalliGalliServer
                 case PacketType.LOGIN:
                     await HandleLoginAsync(json);
                     break;
+                case PacketType.REVEAL:
+                    if (LoggedIn) GameServer.Instance.Table.Reveal(this);
+                    break;
 
                 default:
                     Console.WriteLine($"[경고] 모르는 패킷 타입: {type}");
@@ -223,11 +226,7 @@ namespace HalliGalliServer
             if (!_isConnected) return;
             LoggedIn = true;
             Console.WriteLine($"[로그인] {Nickname} (user_id {DbPlayerId})");
-            await GameServer.Instance.Loop.SendRoundInfoAsync(this);
-            GameServer.Instance.Broadcast(new NoticePacket
-            {
-                Type = PacketType.PLAYER_IN, Message = $"{Nickname}님이 입장했습니다."
-            }, exceptPlayerId: PlayerId);
+            GameServer.Instance.Table.Join(this);
         }
 
         public async Task SendAsync(object packet)
@@ -267,12 +266,7 @@ namespace HalliGalliServer
                 GameServer.Instance.ReleaseAccount(DbPlayerId, PlayerId);
             if (!LoggedIn) return;
             LoggedIn = false;
-            // 다른 사람들에게 퇴장 알림
-            GameServer.Instance.Broadcast(new NoticePacket
-            {
-                Type    = PacketType.PLAYER_OUT,
-                Message = $"{Nickname}님이 나갔습니다."
-            });
+            GameServer.Instance.Table.Leave(this);
         }
     }
 }

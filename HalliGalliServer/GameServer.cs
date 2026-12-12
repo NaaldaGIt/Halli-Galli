@@ -33,14 +33,7 @@ namespace HalliGalliServer
         private Socket? _listenSocket;
         private int _nextPlayerId = 0;
 
-        private GameLoop? _gameLoop;
-        private readonly System.Diagnostics.Stopwatch _uptime = new();
-
-        // ── 8주차 추가 ──
-        private readonly SaveQueue _saveQueue = new SaveQueue();
-
-        /// <summary>게임 루프 (ClientSession 이 판 정보를 물어볼 때 씀)</summary>
-        public GameLoop Loop => _gameLoop!;
+        internal CardTable Table { get; } = new();
 
         // 접속 중인 클라이언트 목록
         // ConcurrentDictionary : 여러 쓰레드가 동시에 접근해도 안전한 사전
@@ -57,12 +50,10 @@ namespace HalliGalliServer
         public async Task StartAsync()
         {
             PrintBanner();
-            _uptime.Start();
 
             // ── 8주차 : DB 확인 → 저장 작업자 시작 ──
             //   MySQL이 복구되면 다음 로그인 요청에서 다시 연결한다.
             await Db.CheckAsync();
-            _ = _saveQueue.RunAsync();
 
             // ── 9주차 : Redis 연결 → 랭킹이 비어 있으면 MySQL 에서 채우기 ──
             //   Redis 가 없어도 서버는 뜹니다. 랭킹만 MySQL 에서 읽습니다.
@@ -108,28 +99,7 @@ namespace HalliGalliServer
 
             Console.WriteLine($"[TCP] 포트 {PORT}번에서 접속을 기다립니다...");
 
-            // ── 5주차 추가 : UDP 서버도 같이 켭니다 ──
-            //
-            //   TCP 포트 7777 — 로그인, 채팅 (반드시 도착해야 함)
-            //   UDP 포트 7778 — 위치        (최신 값만 중요)
-            //
-            //   await를 붙이지 않습니다.
-            //   붙이면 UDP 루프에서 안 빠져나와서
-            //   아래 Accept로 못 갑니다.
-            // ── 6주차 : UDP 입출력과 게임 루프를 따로 띄웁니다 ──
-            //
-            //   UdpServer  받아서 큐에 넣기만
-            //   GameLoop   큐를 꺼내 판정하고 뿌리기
-            //
-            //   받는 쪽과 판정하는 쪽을 떼어놓는 것이
-            //   오늘 배우는 구조입니다.
-            var udpServer = new UdpServer();
-            _ = udpServer.StartAsync();
-
-            _gameLoop = new GameLoop(udpServer);
-            _ = _gameLoop.RunAsync();
-
-            _ = StatsLoopAsync();
+            _ = Table.RunAsync();
             _ = ConsoleCommandLoopAsync();
 
             // ── 4단계 : 접속 받기 (Accept) 무한 반복 ──
@@ -152,36 +122,6 @@ namespace HalliGalliServer
             }
         }
 
-        // ═══════════════════════════════════════
-        // 상태 출력 — 2초마다
-        //
-        //   거부   검증에 걸린 입력 (위조 · 과도한 거리 · 지난 번호)
-        //   폐기   줄이 꽉 차서 버린 입력          ← 오늘의 새 지표
-        //
-        //   정상 클라이언트만 붙어 있으면 폐기는 0에 가깝습니다.
-        //   속도핵(예제 G 6번)을 돌리면 폐기 숫자가 수십씩 오릅니다.
-        //   "보내긴 보냈지만 서버가 안 써줬다" 는 뜻입니다.
-        // ═══════════════════════════════════════
-        private async Task StatsLoopAsync()
-        {
-            while (true)
-            {
-                await Task.Delay(2000);
-                if (_gameLoop == null) continue;
-
-                Console.WriteLine(
-                    (GameLoop.DefenseOff ? "[방어OFF] " : "") +
-                    $"[통계] t={_uptime.Elapsed.TotalSeconds,5:F0}s | " +
-                    $"접속 {_sessions.Count,3} | " +
-                    $"틱 {_gameLoop.Tick,6} | " +
-                    $"입력 {_gameLoop.InputCount,7} | " +
-                    $"거부 {_gameLoop.RejectCount,6} | " +
-                    $"폐기 {_gameLoop.DropCount,6} | " +
-                    $"아이템 {_gameLoop.ItemCount,2} | " +
-                    $"{_gameLoop.RoundNo}판 {(_gameLoop.InRound ? "진행" : "휴식")} {_gameLoop.RemainSeconds,2}s | " +
-                    $"저장 {_saveQueue.Saved} 실패 {_saveQueue.Failed} 대기 {_saveQueue.Pending}");
-            }
-        }
 
         // ═══════════════════════════════════════
         // [8주차] 서버 콘솔 명령
@@ -232,7 +172,7 @@ namespace HalliGalliServer
 
                     case "who":
                         foreach (var s in GetSessions())
-                            Console.WriteLine($"  접속번호 {s.PlayerId,3} · DB id {s.DbPlayerId,4} · {s.Nickname} · {s.Score}점");
+                            Console.WriteLine($"  접속번호 {s.PlayerId} · DB id {s.DbPlayerId} · {s.Nickname}");
                         break;
 
                     case "":
@@ -433,21 +373,9 @@ namespace HalliGalliServer
             Console.WriteLine("║      할리갈리 게임 서버            ║");
             Console.WriteLine("║      동양게임즈 서버개발팀           ║");
             Console.WriteLine("╠════════════════════════════════════╣");
-            Console.WriteLine("║  닉네임 로그인 · 카드 경기 DB       ║");
-            Console.WriteLine("║  TCP 7777 (로그인) + UDP 7778 (조작) ║");
+            Console.WriteLine("║  TCP 7777 · 4인 카드 게임          ║");
             Console.WriteLine("╚════════════════════════════════════╝");
             Console.ResetColor();
-
-            if (GameLoop.DefenseOff)
-            {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine();
-                Console.WriteLine("  ★★  방어 OFF 모드로 실행 중입니다 (--nodefense)  ★★");
-                Console.WriteLine("      입력 버퍼 상한 · 걸음 쿨타임이 꺼져 있습니다.");
-                Console.WriteLine("      예제 G 6번(속도핵)이 뚫립니다. 시연용입니다.");
-                Console.ResetColor();
-            }
-
 
             Console.WriteLine();
         }
@@ -457,22 +385,6 @@ namespace HalliGalliServer
         // ═══════════════════════════════════════
         public static async Task Main(string[] args)
         {
-            // ── 시연용 스위치 ──
-            //   --nodefense 를 붙이면 속도핵 방어가 꺼집니다.
-            //     --round 15    한 판을 15초로                (저장 확인을 빨리 하고 싶을 때)
-            for (int i = 0; i < args.Length; i++)
-            {
-                string a = args[i];
-
-                if (a == "--nodefense" || a == "-n")
-                    GameLoop.DefenseOff = true;
-                else if (a == "--round" && i + 1 < args.Length && int.TryParse(args[i + 1], out int sec) && sec >= 5)
-                {
-                    GameLoop.RoundSeconds = sec;
-                    i++;
-                }
-            }
-
             GameServer server = new GameServer();
 
             try
