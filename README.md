@@ -1,8 +1,8 @@
 # 할리갈리 게임 서버
 
-현재 단계는 수업 코드의 프로젝트 이름과 DB 연결 대상을 할리갈리로 변경한 상태입니다.
+닉네임으로 로그인하면 MySQL에서 계정을 생성하거나 기존 user_id를 반환합니다. 암호 인증은 없습니다. 같은 계정으로 동시에 접속할 수 없습니다.
 카드 뒤집기, 종 판정, 카드 분배, 승패 규칙은 아직 구현하지 않았으며, 현재 게임 루프는 기존 이동·아이템·점수 방식입니다.
-스키마 PPT의 카드 게임 테이블 전환도 게임 규칙 구현과 함께 진행해야 합니다.
+이동 예제의 점수는 카드 경기 결과로 저장하지 않습니다. 과일과 카드별 매수는 아직 정하지 않아 초기 데이터는 비어 있습니다.
 
 ## 실행 및 DB 연결
 
@@ -11,12 +11,20 @@
 - Unity 클라이언트: `HalliGalliClient` (Unity 6000.0.23f1)
 - MySQL: `127.0.0.1:3307`, DB `halligalli_game`, 계정 `hg_server`
 - MongoDB: `127.0.0.1:27017`, DB `halligalli`, 컬렉션 `match_logs`
-- Redis: `127.0.0.1:6379`, 랭킹 키 `hg:rank:best`
+- Redis: `127.0.0.1:6379`, 랭킹 키 `fruitgame:rank:wins`
 
 MySQL에서 `Database/00_setup.sql`의 `CHANGE_ME`를 실제 비밀번호로 바꿔 실행합니다.
 동일한 비밀번호를 `HalliGalliServer/dbsettings.json`에 설정합니다.
 이 SQL은 기존 데이터를 삭제하지 않으며, 이미 존재하는 계정의 비밀번호도 변경하지 않습니다.
-현재 DB 구조는 실행 코드와의 호환을 위해 `players`, `matches`, `match_results`를 사용합니다.
+기존 점수 DB에서 전환할 때는 서버를 중지하고 관리자 계정으로 `Database/migrate_score_to_cards.sql`을 한 번만 실행합니다. 이미 전환한 DB에는 다시 실행하지 않습니다.
+기존 테이블은 `halligalli_score_backup`에 보존합니다. 새 테이블은 players, fruits, card_types, matches, match_players입니다.
+로그인에 MySQL이 필요합니다. TCP 7777로 Type 1과 Nickname을 보내면 성공 시 Type 11, UserId, PlayerId, Nickname, Wins, Message를 받습니다. 실패는 Type 13입니다. Unity에서 실행 인자 `-nick 이름`으로 같은 계정에 다시 접속할 수 있습니다.
+Redis는 완료한 판의 누적 승수를 user_id별로 저장하며 서버 시작과 재연결 시 복구합니다. 완료된 판이 없으면 키도 없습니다. Redis는 별도로 실행하세요.
+MongoDB의 match_logs에 서버가 match_id와 players.user_id 인덱스를 만듭니다. 새 환경에서는 서버를 한 번 실행한 뒤 W10 폴더에서 mongosh로 아래 명령을 실행해 필드 검증을 적용합니다.
+
+```javascript
+db.getSiblingDB("halligalli").runCommand({collMod:"match_logs", validator:JSON.parse(require("fs").readFileSync("Database/match_logs.validator.json","utf8"))})
+```
 
 ```powershell
 dotnet build HalliGalli.sln
@@ -29,7 +37,7 @@ Unity Hub에서 `HalliGalliClient`를 열고 `Assets/Scenes/Main.unity`를 실�
 
 ## 수업 예제 참고
 
-아래 내용은 기반 코드의 실습 설명입니다. 할리갈리 규칙 구현 완료나 현재 PC의 실행 검증 결과를 뜻하지 않습니다.
+아래 내용과 02/03 벤치마크 SQL은 전환 전 수업용 예제입니다. 현재 DB에 벤치마크 SQL을 실행하지 마세요. 할리갈리 규칙 구현 완료나 현재 PC의 실행 검증 결과를 뜻하지 않습니다.
 
 ### 10주차 실습 자료 (정답 포함)
 

@@ -60,7 +60,7 @@ namespace HalliGalliServer
             _uptime.Start();
 
             // ── 8주차 : DB 확인 → 저장 작업자 시작 ──
-            //   DB 가 없어도 서버는 뜹니다. 게임은 되고 저장만 안 됩니다.
+            //   MySQL이 복구되면 다음 로그인 요청에서 다시 연결한다.
             await Db.CheckAsync();
             _ = _saveQueue.RunAsync();
 
@@ -126,7 +126,7 @@ namespace HalliGalliServer
             var udpServer = new UdpServer();
             _ = udpServer.StartAsync();
 
-            _gameLoop = new GameLoop(udpServer, _saveQueue);
+            _gameLoop = new GameLoop(udpServer);
             _ = _gameLoop.RunAsync();
 
             _ = StatsLoopAsync();
@@ -253,13 +253,15 @@ namespace HalliGalliServer
             try
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                var logs = await MatchLogRepository.RecentByNicknameAsync(nickname, 5);
+                var player = await PlayerRepository.FindByNicknameAsync(nickname);
+                if (player == null) return;
+                var logs = await MatchLogRepository.RecentAsync(player.Id, 5);
                 Console.WriteLine($"  ── {nickname} 의 최근 판 {logs.Count}개 (MongoDB · {sw.Elapsed.TotalMilliseconds:0.0}ms) ──");
                 foreach (var log in logs)
                 {
-                    var me = log.Players.Find(p => p.Nickname == nickname);
+                    var me = log.Players.Find(p => p.UserId == player.Id);
                     if (me == null) continue;
-                    Console.WriteLine($"  판번호 {log.MatchId,4} · {log.EndedAt.ToLocalTime():MM-dd HH:mm} · {me.Ranking}위/{log.Players.Count}명 · {me.Score,3}점 · 코인 {me.Coins} · 보석 {me.Gems} · 사건 {log.Events.Count}개");
+                    Console.WriteLine($"판 {log.MatchId} · {me.Ranking}위 · 카드 {me.FinalCardCount}장");
                 }
                 if (logs.Count == 0) Console.WriteLine("  판 기록이 없습니다.");
             }
@@ -275,18 +277,11 @@ namespace HalliGalliServer
                 MatchLog? log = await MatchLogRepository.FindByMatchIdAsync(matchId);
                 if (log == null) { Console.WriteLine($"  판번호 {matchId} 의 로그가 없습니다."); return; }
 
-                Console.WriteLine($"  ── 판번호 {log.MatchId} ({log.RoundNo}판) · {log.StartedAt.ToLocalTime():HH:mm:ss} ~ {log.EndedAt.ToLocalTime():HH:mm:ss} ──");
+                Console.WriteLine($"판 {log.MatchId} · {log.StartedAt:u} ~ {log.EndedAt:u}");
                 foreach (var e in log.Events)
-                {
-                    string what = e.Type switch
-                    {
-                        "pickup" => $"{e.Who} 이(가) {(e.Item == "gem" ? "보석" : "코인")} 획득 +{e.Points} ({e.X},{e.Y})",
-                        "lead"   => $"★ {e.Who} 선두! ({e.Score}점)",
-                        _        => $"{e.Type} {e.Who}",
-                    };
-                    Console.WriteLine($"  {e.T,5:0.0}s  {what}");
-                }
-                Console.WriteLine("  결과 : " + string.Join(" · ", log.Players.ConvertAll(p => $"{p.Ranking}위 {p.Nickname} {p.Score}점")));
+                    Console.WriteLine($"{e.Seq} {e.ElapsedMs}ms {e.Type} user_id={e.UserId} {e.Action} {e.Result}");
+                foreach (var p in log.Players)
+                    Console.WriteLine($"{p.Ranking}위 {p.Nickname} 카드 {p.FinalCardCount}장");
             }
             catch (NotImplementedException ex) { Console.WriteLine($"  {ex.Message} 가 비어 있습니다."); }
             catch (Exception ex) { Console.WriteLine($"  읽지 못했습니다 : {ex.GetType().Name}"); }
@@ -310,8 +305,9 @@ namespace HalliGalliServer
                 sw.Stop();
 
                 Console.WriteLine($"  ── 랭킹 TOP 10 (Redis · {total}명 중 · {sw.Elapsed.TotalMilliseconds:0.0}ms) ──");
+                int rank = 0;
                 foreach (var e in top)
-                    Console.WriteLine($"  {e.Rank,2}위  {e.Nickname,-10} {e.Score,4}점");
+                    Console.WriteLine($"  {++rank}위 user_id={e.Element} {e.Score}승");
             }
             catch (NotImplementedException ex)
             {
@@ -360,7 +356,7 @@ namespace HalliGalliServer
 
                 Console.WriteLine($"  ── 랭킹 TOP 10 (MySQL · {sw.Elapsed.TotalMilliseconds:0.0}ms) ──");
                 for (int i = 0; i < top.Count; i++)
-                    Console.WriteLine($"  {i + 1,2}위  {top[i].Nickname,-10} {top[i].BestScore,4}점  ({top[i].GamesPlayed}판)");
+                    Console.WriteLine($"  {i+1}위 {top[i].Nickname} {top[i].Wins}승 ({top[i].GamesPlayed}판)");
             }
             catch (Exception ex)
             {
@@ -385,7 +381,7 @@ namespace HalliGalliServer
         public ClientSession? FindSession(int playerId)
         {
             _sessions.TryGetValue(playerId, out ClientSession? session);
-            return session;
+            return session?.LoggedIn == true ? session : null;
         }
 
         // ═══════════════════════════════════════
@@ -410,7 +406,7 @@ namespace HalliGalliServer
         /// <summary>현재 접속 중인 세션 전체</summary>
         public System.Collections.Generic.List<ClientSession> GetSessions()
         {
-            return new System.Collections.Generic.List<ClientSession>(_sessions.Values);
+            return new System.Collections.Generic.List<ClientSession>(_sessions.Values).FindAll(s => s.LoggedIn);
         }
 
         // ═══════════════════════════════════════
@@ -420,7 +416,7 @@ namespace HalliGalliServer
         {
             foreach (var pair in _sessions)
             {
-                if (pair.Key == exceptPlayerId) continue;
+                if (!pair.Value.LoggedIn || pair.Key == exceptPlayerId) continue;
                 _ = pair.Value.SendAsync(packet);
             }
         }
@@ -437,7 +433,7 @@ namespace HalliGalliServer
             Console.WriteLine("║      할리갈리 게임 서버            ║");
             Console.WriteLine("║      동양게임즈 서버개발팀           ║");
             Console.WriteLine("╠════════════════════════════════════╣");
-            Console.WriteLine("║  TICKET-061  판 기록이 남는다       ║");
+            Console.WriteLine("║  닉네임 로그인 · 카드 경기 DB       ║");
             Console.WriteLine("║  TCP 7777 (로그인) + UDP 7778 (조작) ║");
             Console.WriteLine("╚════════════════════════════════════╝");
             Console.ResetColor();
@@ -452,23 +448,6 @@ namespace HalliGalliServer
                 Console.ResetColor();
             }
 
-            if (PlayerRepository.UnsafeSql)
-            {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine();
-                Console.WriteLine("  ★★  SQL 을 문자열로 붙이는 모드입니다 (--unsafesql)  ★★");
-                Console.WriteLine("      예제 G 7번(SQL 인젝션)이 뚫립니다. 시연용입니다.");
-                Console.ResetColor();
-            }
-
-            if (GameLoop.SlowDbDemo)
-            {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine();
-                Console.WriteLine("  ★★  판 저장을 틱 안에서 기다리는 모드입니다 (--slowdb)  ★★");
-                Console.WriteLine("      판이 끝날 때마다 게임 전체가 멈춥니다. 시연용입니다.");
-                Console.ResetColor();
-            }
 
             Console.WriteLine();
         }
@@ -480,10 +459,6 @@ namespace HalliGalliServer
         {
             // ── 시연용 스위치 ──
             //   --nodefense 를 붙이면 속도핵 방어가 꺼집니다.
-            //   1교시에 예제 G 6번이 뚫리는 걸 보여줄 때 씁니다.
-            //   8주차 추가
-            //     --unsafesql   로그인 SQL 을 문자열로 붙임   (예제 G 7번 시연)
-            //     --slowdb      판 저장을 틱 안에서 기다림    (저장 큐가 왜 필요한지 시연)
             //     --round 15    한 판을 15초로                (저장 확인을 빨리 하고 싶을 때)
             for (int i = 0; i < args.Length; i++)
             {
@@ -491,10 +466,6 @@ namespace HalliGalliServer
 
                 if (a == "--nodefense" || a == "-n")
                     GameLoop.DefenseOff = true;
-                else if (a == "--unsafesql")
-                    PlayerRepository.UnsafeSql = true;
-                else if (a == "--slowdb")
-                    GameLoop.SlowDbDemo = true;
                 else if (a == "--round" && i + 1 < args.Length && int.TryParse(args[i + 1], out int sec) && sec >= 5)
                 {
                     GameLoop.RoundSeconds = sec;

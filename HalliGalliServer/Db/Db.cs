@@ -146,7 +146,7 @@ namespace HalliGalliServer
                     1042 => "     → MySQL에 연결할 수 없습니다. 서비스(MySQL84)와 설정의 주소·포트를 확인하세요.",
                     _    => "     → 7주차 워크북의 에러 번호 표를 확인하세요.",
                 });
-                Console.WriteLine("     DB 없이 시작합니다. 게임은 되지만 결과는 저장되지 않습니다.");
+                Console.WriteLine("     MySQL이 연결될 때까지 로그인이 거부됩니다.");
                 Console.ResetColor();
 
                 IsAvailable = false;

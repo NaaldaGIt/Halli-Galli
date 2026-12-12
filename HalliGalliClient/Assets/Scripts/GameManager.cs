@@ -159,7 +159,7 @@ namespace HalliGalli
 
             if (ok)
             {
-                SetStatus("● 서버 연결됨 · " + _nickname, new Color(0.18f, 0.75f, 0.44f));
+                if (_myPlayerId == 0) SetStatus("로그인 중", Color.white);
             }
             else
             {
@@ -504,15 +504,19 @@ namespace HalliGalli
 
                 switch (type)
                 {
+                    case 13:
+                        SetStatus("로그인 실패", Color.red);
+                        AddChat(JsonUtilityWrapper.GetString(json, "Message"));
+                        break;
                     case 11:  // 환영 메시지
                     {
                         string msg = JsonUtilityWrapper.GetString(json, "Message");
                         AddChat(msg);
 
                         // ── 8주차 추가 ──
-                        // 서버가 DB 에서 확인한 이름을 씁니다 (길면 서버가 자릅니다)
                         string serverNick = JsonUtilityWrapper.GetString(json, "Nickname");
                         if (!string.IsNullOrEmpty(serverNick)) _nickname = serverNick;
+                        SetStatus("● 로그인 성공 · " + _nickname, new Color(0.18f, 0.75f, 0.44f));
 
                         // ── 5주차 추가 ──
                         // 서버가 알려준 내 플레이어 ID로 UDP를 시작합니다.

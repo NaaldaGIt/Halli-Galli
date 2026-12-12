@@ -9,6 +9,7 @@ namespace HalliGalliServer
 
         // 서버 → 클라이언트
         public const int WELCOME    = 11;
+        public const int LOGIN_FAILED = 13;
         public const int CHAT_ECHO  = 12;
         public const int PLAYER_IN  = 20;
         public const int PLAYER_OUT = 21;
@@ -75,8 +76,8 @@ namespace HalliGalliServer
         // ── 8주차 추가 ──
         /// <summary>서버가 확정한 닉네임 (DB 에 있는 이름)</summary>
         public string Nickname  { get; set; } = "";
-        /// <summary>DB 에 저장된 최고 점수 (DB 가 없으면 0)</summary>
-        public int    BestScore { get; set; }
+        public int UserId { get; set; }
+        public int Wins { get; set; }
     }
 
     public class ChatEchoPacket

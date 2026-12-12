@@ -201,15 +201,11 @@ namespace HalliGalliServer
         private int      _roundNo;
         private DateTime _roundStartedAt;
 
-        // [10주차] 이번 판에 일어난 일 (판 로그 → MongoDB)
-        private List<RoundEvent> _events = new List<RoundEvent>();
-        private string _leader = "";
         private DateTime _phaseEndsAt;        // 판 끝 시각 또는 쉬는 시간 끝 시각
 
         public int  RoundNo => _roundNo;
         public bool InRound => _inRound;
 
-        private readonly SaveQueue _saveQueue;
 
         private long _tick;
         private long _inputCount;
@@ -222,10 +218,9 @@ namespace HalliGalliServer
         public long DropCount   => _dropCount;
         public int  ItemCount   => _items.Count;
 
-        public GameLoop(UdpServer udp, SaveQueue saveQueue)
+        public GameLoop(UdpServer udp)
         {
-            _udp       = udp;
-            _saveQueue = saveQueue;
+            _udp = udp;
         }
 
         // ═══════════════════════════════════════
@@ -289,8 +284,6 @@ namespace HalliGalliServer
 
             // 점수와 맵을 새로
             _items.Clear();
-            _events = new List<RoundEvent>();
-            _leader = "";
             foreach (var s in sessions)
             {
                 s.Score = 0;
@@ -341,84 +334,7 @@ namespace HalliGalliServer
                 NextInSec = BREAK_SECONDS,
             });
 
-            // ═══════════════════════════════════════
-            // [8주차 TODO 7 · 완성] 판 결과를 저장 큐에 넣기
-            //
-            //   1. MatchRecord 를 만든다
-            //        RoundNo, StartedAt = _roundStartedAt, EndedAt = DateTime.Now
-            //   2. players 를 순서대로 돌면서 MatchEntry 를 추가한다
-            //        ★ PlayerId 에는 s.DbPlayerId 를 넣습니다 (접속 번호 아님)
-            //        ★ DbPlayerId 가 0 인 손님은 건너뜁니다
-            //        Ranking 은 i + 1
-            //   3. 저장할 사람이 한 명 이상이면 _saveQueue.Enqueue(record)
-            //
-            //   ★ await MatchRepository.SaveAsync(...) 를 여기서 부르면 안 됩니다
-            //     이 함수는 틱 안에서 돕니다. 저장이 끝날 때까지 게임 전체가 멈춥니다.
-            //     (수업 시연에서 직접 봤습니다)
-            // ═══════════════════════════════════════
-            var record = new MatchRecord
-            {
-                RoundNo   = _roundNo,
-                StartedAt = _roundStartedAt,
-                EndedAt   = DateTime.Now,
-                Events    = _events,          // [10주차] 판 로그
-            };
-
-            var seen = new HashSet<int>();
-            for (int i = 0; i < players.Count; i++)
-            {
-                ClientSession s = players[i];
-                if (s.DbPlayerId == 0) continue;           // 손님은 저장하지 않음
-                if (!seen.Add(s.DbPlayerId)) continue;     // 같은 계정이 두 번이면 한 번만
-
-                record.Entries.Add(new MatchEntry
-                {
-                    PlayerId = s.DbPlayerId,
-                    Nickname = s.Nickname,
-                    Score    = s.Score,
-                    Ranking  = i + 1,
-                    Coins    = s.Coins,
-                    Gems     = s.Gems,
-                });
-            }
-
-            if (record.Entries.Count > 0)
-            {
-                if (SlowDbDemo)
-                {
-                    // ✗ 시연용 : 틱 안에서 저장을 기다립니다 (학생 자료에는 없음)
-                    BlockingSaveForDemo(record);
-                }
-                else
-                {
-                    _saveQueue.Enqueue(record);            // ✓ 넣고 바로 다음 틱으로
-                    Console.WriteLine($"[판] {_roundNo}판 결과를 저장 큐에 넣었습니다 ({record.Entries.Count}명)");
-                }
-            }
-        }
-
-        /// <summary>
-        /// 교수님 시연용 스위치 (학생 자료에는 없습니다)
-        ///
-        /// --slowdb 를 붙이면 판 저장을 틱 안에서 "기다립니다".
-        /// 저장마다 2초씩 일부러 늦춰서, 그동안 게임 전체가 멈추는 걸 보여줍니다.
-        /// </summary>
-        public static bool SlowDbDemo = false;
-
-        private void BlockingSaveForDemo(MatchRecord record)
-        {
-            Console.ForegroundColor = ConsoleColor.Red;
-            Console.WriteLine("[판] ✗ 틱 안에서 저장을 기다립니다 (--slowdb) — 게임이 멈춥니다");
-            Console.ResetColor();
-
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            System.Threading.Thread.Sleep(2000);              // 느린 DB 흉내
-            try { MatchRepository.SaveAsync(record).GetAwaiter().GetResult(); }
-            catch (Exception ex) { Console.WriteLine($"[판] 저장 실패 : {ex.Message}"); }
-
-            Console.ForegroundColor = ConsoleColor.Red;
-            Console.WriteLine($"[판] ✗ 저장이 끝났습니다 — {sw.ElapsedMilliseconds}ms 동안 틱이 멈춰 있었습니다");
-            Console.ResetColor();
+            // 이동 예제의 점수는 카드 경기 결과로 저장하지 않는다.
         }
 
         /// <summary>
@@ -641,24 +557,6 @@ namespace HalliGalliServer
                 who.Score += what.Points;
                 if (what.Type == 1) who.Gems++;
                 else                who.Coins++;
-
-                // [10주차] 판 로그 — 아이템 먹음
-                double t = Math.Round((DateTime.Now - _roundStartedAt).TotalSeconds, 1);
-                _events.Add(new RoundEvent
-                {
-                    T = t, Type = "pickup", Who = who.Nickname,
-                    Item = what.Type == 1 ? "gem" : "coin", Points = what.Points, X = what.X, Y = what.Y,
-                });
-
-                // [10주차] 판 로그 — 선두가 바뀜 (모양이 다른 사건)
-                ClientSession? top = null;
-                foreach (var s in sessions)
-                    if (top == null || s.Score > top.Score) top = s;
-                if (top != null && top.Score > 0 && top.Nickname != _leader)
-                {
-                    _leader = top.Nickname;
-                    _events.Add(new RoundEvent { T = t, Type = "lead", Who = top.Nickname, Score = top.Score });
-                }
 
                 GameServer.Instance.Broadcast(new TakenPacket
                 {

@@ -75,7 +75,7 @@ namespace HalliGalliServer
         // ── 8주차 추가 ──
 
         /// <summary>
-        /// DB 의 players.id (로그인할 때 채워집니다)
+        /// DB 의 players.user_id (로그인할 때 채워집니다)
         ///
         /// ★ PlayerId 와 헷갈리지 마세요
         ///
@@ -83,12 +83,10 @@ namespace HalliGalliServer
         ///   DbPlayerId   DB 에 영원히 남는 번호         홍길동 = 1    (언제 들어와도 같음)
         ///
         /// 판 결과를 저장할 때는 DbPlayerId 를 씁니다.
-        /// 0 이면 DB 없이 들어온 손님입니다. 결과가 저장되지 않습니다.
+        /// 로그인하기 전에는 0입니다.
         /// </summary>
-        public int DbPlayerId { get; set; }
-
-        /// <summary>DB 에 저장된 최고 점수 (로그인할 때 읽어 옴)</summary>
-        public int BestScore { get; set; }
+        public int DbPlayerId { get; private set; }
+        public bool LoggedIn { get; private set; }
 
         /// <summary>이번 판에 먹은 코인 · 보석 개수</summary>
         public int Coins { get; set; }
@@ -172,160 +170,64 @@ namespace HalliGalliServer
         ///   기다리는 동안 멈추는 건 이 사람의 로그인뿐입니다.
         ///   게임 루프(GameLoop)는 계속 돕니다.
         /// </summary>
+        private async Task RejectAsync(string message)
+        {
+            await SendAsync(new NoticePacket { Type = PacketType.LOGIN_FAILED, Message = message });
+            Disconnect();
+        }
+
         private async Task HandleLoginAsync(string json)
         {
-            LoginPacket? login = JsonConvert.DeserializeObject<LoginPacket>(json);
-            if (login == null) return;
+            if (DbPlayerId != 0) return;
+            string nick = JsonConvert.DeserializeObject<LoginPacket>(json)?.Nickname?.Trim() ?? "";
+            if (nick.Length == 0 || nick.Length > MAX_NICKNAME ||
+                nick.Contains('|') || nick.Contains(',') || System.Linq.Enumerable.Any(nick, char.IsControl))
+            {
+                await RejectAsync("닉네임은 쉼표와 | 없이 1~20자로 입력하세요.");
+                return;
+            }
 
-            // ── 1. 닉네임 검사 — DB 에 보내기 전에 ──
-            //   VARCHAR(20) 보다 길면 MySQL 이 1406 에러로 거부합니다.
-            //   DB 까지 가기 전에 서버가 먼저 막습니다.
-            string nick = (login.Nickname ?? "").Trim();
-            if (nick.Length == 0)            nick = $"Player{PlayerId}";
-            if (nick.Length > MAX_NICKNAME)  nick = nick.Substring(0, MAX_NICKNAME);
-
-            Nickname = nick;
-            string greeting;
-
-            // ── 2. DB 에서 찾거나 만들기 ──
-            if (Db.IsAvailable)
+            PlayerRecord player;
+            try
+            {
+                player = await PlayerRepository.LoginAsync(nick);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[DB] 로그인 실패: {ex.GetType().Name}");
+                await RejectAsync("DB 연결을 확인하고 다시 접속하세요.");
+                return;
+            }
+            if (!GameServer.Instance.TryClaimAccount(player.Id, PlayerId))
+            {
+                await RejectAsync("이미 접속 중인 계정입니다.");
+                return;
+            }
+            DbPlayerId = player.Id;
+            Nickname = player.Nickname;
+            string greeting = $"{Nickname}님, 환영합니다. {player.GamesPlayed}판 {player.Wins}승";
+            if (player.GamesPlayed > 0 && RedisCache.IsAvailable)
             {
                 try
                 {
-                    PlayerRecord player = await PlayerRepository.LoginAsync(nick);
-
-                    // ── 같은 계정이 이미 접속해 있으면 막기 ──
-                    //   한 판에 같은 플레이어가 두 줄이면 match_results 의 기본키가 겹쳐
-                    //   그 판 저장이 통째로 실패합니다.
-                    //   "확인하고 등록" 을 한 번에(TryAdd) 해야 두 명이 동시에 들어와도 안 겹칩니다.
-                    if (!GameServer.Instance.TryClaimAccount(player.Id, PlayerId))
-                    {
-                        Console.WriteLine($"[로그인] 거부 — {player.Nickname} 은(는) 이미 접속 중");
-                        await SendAsync(new NoticePacket
-                        {
-                            Type    = PacketType.PLAYER_OUT,
-                            Message = $"{player.Nickname} 계정은 이미 접속 중입니다."
-                        });
-                        Disconnect();
-                        return;
-                    }
-
-                    DbPlayerId = player.Id;
-                    Nickname   = player.Nickname;     // ★ DB 에 있는 이름이 진짜입니다
-                    BestScore  = player.BestScore;
-
-                    greeting = player.GamesPlayed == 0
-                        ? $"{Nickname}님, 처음 오셨네요! 환영합니다."
-                        : $"{Nickname}님, 다시 오셨네요! 최고 점수 {player.BestScore}점 · {player.GamesPlayed}판";
-
-                    // ── 9주차 : 전체 순위 붙이기 (Redis) ──
-                    greeting += await RankTextAsync(Nickname);
-
-                    // ── 10주차 : 지난 판 기록 붙이기 (MongoDB) ──
-                    greeting += await LastMatchTextAsync(Nickname);
+                    var rank = await RankingCache.RankOfAsync(player.Id);
+                    if (rank.HasValue) greeting += $" · 전체 {rank}위";
                 }
-                catch (NotImplementedException ex)
-                {
-                    // 아직 TODO 를 안 채운 경우
-                    Console.WriteLine($"[DB] {ex.Message} 가 비어 있습니다 — 손님으로 입장");
-                    DbPlayerId = 0;
-                    greeting   = $"{Nickname}님, 환영합니다. (서버 로그인 코드 작성 중 — 저장되지 않습니다)";
-                }
-                catch (Exception ex)
-                {
-                    // DB 가 죽어 있어도 게임은 됩니다. 저장만 안 됩니다.
-                    Console.WriteLine($"[DB] 로그인 실패 — 손님으로 입장 : {ex.Message}");
-                    DbPlayerId = 0;
-                    greeting   = $"{Nickname}님, 환영합니다. (DB 연결 실패 — 이번 판은 저장되지 않습니다)";
-                }
+                catch (Exception ex) { Console.WriteLine($"[Redis] {ex.GetType().Name}"); }
             }
-            else
-            {
-                greeting = $"{Nickname}님, 환영합니다. (DB 없이 실행 중 — 저장되지 않습니다)";
-            }
-
-            Console.WriteLine($"[로그인] {Nickname} (접속번호 {PlayerId} · DB id {DbPlayerId})");
-
-            // 1. 본인에게 환영 메시지
             await SendAsync(new WelcomePacket
             {
-                PlayerId  = PlayerId,
-                Message   = greeting,
-                Nickname  = Nickname,
-                BestScore = BestScore,
+                PlayerId = PlayerId, UserId = player.Id, Nickname = Nickname,
+                Wins = player.Wins, Message = greeting
             });
-
-            // 판이 진행 중이면 남은 시간을 알려 줍니다
+            if (!_isConnected) return;
+            LoggedIn = true;
+            Console.WriteLine($"[로그인] {Nickname} (user_id {DbPlayerId})");
             await GameServer.Instance.Loop.SendRoundInfoAsync(this);
-
-            // 2. 다른 사람들에게 입장 알림
             GameServer.Instance.Broadcast(new NoticePacket
             {
-                Type    = PacketType.PLAYER_IN,
-                Message = $"{Nickname}님이 입장했습니다."
+                Type = PacketType.PLAYER_IN, Message = $"{Nickname}님이 입장했습니다."
             }, exceptPlayerId: PlayerId);
-        }
-
-        // ═══════════════════════════════════════
-        // 전송
-        // ═══════════════════════════════════════
-        /// <summary>
-        /// [9주차] 인사말 뒤에 붙일 전체 순위 — " · 전체 2위"
-        ///
-        /// Redis 가 없거나, 랭킹에 없거나(판을 안 해 봄), 실패하면 빈 문자열.
-        /// ★ 순위 하나 못 읽었다고 로그인이 실패하면 안 됩니다.
-        /// </summary>
-        private static async Task<string> RankTextAsync(string nickname)
-        {
-            if (!RedisCache.IsAvailable) return "";
-
-            try
-            {
-                // ═══════════════════════════════════════
-                // [9주차 TODO 7 · 완성] 로그인 인사에 전체 순위
-                //
-                //   int? rank = await RankingCache.RankOfAsync(nickname);
-                //   rank 가 있으면 " · 전체 N위", 없으면 ""
-                // ═══════════════════════════════════════
-                int? rank = await RankingCache.RankOfAsync(nickname);
-                return rank == null ? "" : $" · 전체 {rank}위";
-            }
-            catch (Exception)
-            {
-                return "";
-            }
-        }
-
-        /// <summary>
-        /// [10주차] 인사말 뒤에 붙일 지난 판 기록 — " · 지난 판 2위 (18점 · 보석 2개)"
-        ///
-        /// MongoDB 가 없거나, 판 기록이 없거나, 실패하면 빈 문자열.
-        /// </summary>
-        private static async Task<string> LastMatchTextAsync(string nickname)
-        {
-            if (!MongoStore.IsAvailable) return "";
-
-            try
-            {
-                // ═══════════════════════════════════════
-                // TODO 6 : 로그인 인사에 지난 판 기록
-                //
-                //   1. var recent = await MatchLogRepository.RecentByNicknameAsync(nickname, 1);   ← TODO 3
-                //   2. 없으면 ""
-                //   3. 있으면 그 판의 players 중 내 것을 찾아서
-                //        LogPlayer me = recent[0].Players.Find(p => p.Nickname == nickname)!;
-                //        return $" · 지난 판 {me.Ranking}위 ({me.Score}점 · 보석 {me.Gems}개)";
-                // ═══════════════════════════════════════
-                var recent = await MatchLogRepository.RecentByNicknameAsync(nickname, 1);
-                if (recent.Count == 0) return "";
-
-                LogPlayer? me = recent[0].Players.Find(p => p.Nickname == nickname);
-                return me == null ? "" : $" · 지난 판 {me.Ranking}위 ({me.Score}점 · 보석 {me.Gems}개)";
-            }
-            catch (Exception)
-            {
-                return "";
-            }
         }
 
         public async Task SendAsync(object packet)
@@ -363,7 +265,8 @@ namespace HalliGalliServer
             GameServer.Instance.RemoveSession(PlayerId);
             if (DbPlayerId != 0)
                 GameServer.Instance.ReleaseAccount(DbPlayerId, PlayerId);
-
+            if (!LoggedIn) return;
+            LoggedIn = false;
             // 다른 사람들에게 퇴장 알림
             GameServer.Instance.Broadcast(new NoticePacket
             {

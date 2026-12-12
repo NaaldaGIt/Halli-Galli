@@ -1,38 +1,40 @@
--- 할리갈리 서버의 현재 코드와 호환되는 초기 DB
--- MySQL root로 실행합니다. 기존 DB, 테이블, 계정을 삭제하지 않습니다.
--- 카드 게임용 테이블 전환은 게임 규칙 구현과 함께 진행합니다.
--- CHANGE_ME 비밀번호를 HalliGalliServer/dbsettings.json과 맞춘 뒤 실행하세요.
-CREATE DATABASE IF NOT EXISTS halligalli_game
-  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+-- 신규 설치용. 기존 점수 기반 DB에는 migrate_score_to_cards.sql을 먼저 실행하세요.
+CREATE DATABASE IF NOT EXISTS halligalli_game CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 USE halligalli_game;
 CREATE TABLE IF NOT EXISTS players (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    nickname VARCHAR(20) NOT NULL UNIQUE,
-    best_score INT NOT NULL DEFAULT 0,
-    total_score BIGINT NOT NULL DEFAULT 0,
-    games_played INT NOT NULL DEFAULT 0,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    last_login_at DATETIME NULL,
-    INDEX idx_best_score (best_score),
-    INDEX idx_rank (best_score DESC, id)
+ user_id INT AUTO_INCREMENT PRIMARY KEY,
+ nickname VARCHAR(20) NOT NULL UNIQUE,
+ created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+);
+CREATE TABLE IF NOT EXISTS fruits (
+ fruit_id INT AUTO_INCREMENT PRIMARY KEY,
+ fruit_name VARCHAR(30) NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS card_types (
+ card_type_id INT AUTO_INCREMENT PRIMARY KEY,
+ fruit_id INT NOT NULL,
+ fruit_count TINYINT UNSIGNED NOT NULL CHECK (fruit_count >= 1),
+ copies SMALLINT UNSIGNED NOT NULL CHECK (copies >= 1),
+ UNIQUE (fruit_id, fruit_count),
+ FOREIGN KEY (fruit_id) REFERENCES fruits(fruit_id)
 );
 CREATE TABLE IF NOT EXISTS matches (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-    started_at DATETIME NOT NULL,
-    ended_at DATETIME NULL
+ match_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ started_at DATETIME(3) NOT NULL,
+ ended_at DATETIME(3) NULL,
+ status VARCHAR(12) NOT NULL CHECK (status IN ('playing','finished','aborted'))
 );
-CREATE TABLE IF NOT EXISTS match_results (
-    match_id BIGINT NOT NULL,
-    player_id INT NOT NULL,
-    score INT NOT NULL,
-    ranking INT NOT NULL,
-    coins INT NOT NULL DEFAULT 0,
-    gems INT NOT NULL DEFAULT 0,
-    PRIMARY KEY (match_id, player_id),
-    FOREIGN KEY (match_id) REFERENCES matches(id),
-    FOREIGN KEY (player_id) REFERENCES players(id)
+CREATE TABLE IF NOT EXISTS match_players (
+ match_id BIGINT NOT NULL,
+ user_id INT NOT NULL,
+ final_card_count INT UNSIGNED NOT NULL,
+ ranking INT UNSIGNED NULL CHECK (ranking >= 1),
+ is_winner BOOLEAN NOT NULL CHECK (is_winner IN (0,1)),
+ PRIMARY KEY (match_id,user_id),
+ INDEX ix_user_match (user_id,match_id),
+ FOREIGN KEY (match_id) REFERENCES matches(match_id),
+ FOREIGN KEY (user_id) REFERENCES players(user_id)
 );
+-- 새 계정 생성 시 CHANGE_ME를 로컬 설정과 일치시키세요.
 CREATE USER IF NOT EXISTS 'hg_server'@'localhost' IDENTIFIED BY 'CHANGE_ME';
 GRANT SELECT, INSERT, UPDATE ON halligalli_game.* TO 'hg_server'@'localhost';
-SHOW GRANTS FOR 'hg_server'@'localhost';
-SHOW TABLES;

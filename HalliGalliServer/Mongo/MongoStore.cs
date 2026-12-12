@@ -94,7 +94,7 @@ namespace HalliGalliServer
         /// 인덱스 만들기 (완성본) — 이미 있으면 그냥 지나갑니다
         ///
         ///   ① match_id 는 겹치면 안 됨 (unique)  → 같은 판 로그를 두 번 넣으면 11000 에러
-        ///   ② players.nickname + ended_at 내림차순 → "홍길동의 최근 판" 을 빨리
+        ///   ② players.user_id + ended_at 내림차순 → "홍길동의 최근 판" 을 빨리
         ///
         ///   MySQL 의 CREATE INDEX 와 같은 일입니다. 없으면 컬렉션 전체를 훑습니다(COLLSCAN).
         /// </summary>
@@ -105,8 +105,8 @@ namespace HalliGalliServer
             {
                 new CreateIndexModel<MatchLog>(keys.Ascending(x => x.MatchId),
                     new CreateIndexOptions { Unique = true, Name = "uq_match_id" }),
-                new CreateIndexModel<MatchLog>(keys.Ascending("players.nickname").Descending(x => x.EndedAt),
-                    new CreateIndexOptions { Name = "ix_player_recent" }),
+                new CreateIndexModel<MatchLog>(keys.Ascending("players.user_id").Descending(x => x.EndedAt),
+                    new CreateIndexOptions { Name = "ix_user_recent" }),
             });
         }
     }

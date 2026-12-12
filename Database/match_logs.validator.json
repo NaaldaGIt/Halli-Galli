@@ -1,0 +1,93 @@
+{
+  "$jsonSchema": {
+    "bsonType": "object",
+    "required": [
+      "match_id",
+      "started_at",
+      "ended_at",
+      "players",
+      "events"
+    ],
+    "properties": {
+      "match_id": {
+        "bsonType": "long"
+      },
+      "started_at": {
+        "bsonType": "date"
+      },
+      "ended_at": {
+        "bsonType": "date"
+      },
+      "players": {
+        "bsonType": "array",
+        "items": {
+          "bsonType": "object",
+          "required": [
+            "user_id",
+            "nickname",
+            "final_card_count",
+            "ranking"
+          ],
+          "properties": {
+            "user_id": {
+              "bsonType": "int"
+            },
+            "nickname": {
+              "bsonType": "string"
+            },
+            "final_card_count": {
+              "bsonType": "int"
+            },
+            "ranking": {
+              "bsonType": [
+                "int",
+                "null"
+              ]
+            }
+          }
+        }
+      },
+      "events": {
+        "bsonType": "array",
+        "items": {
+          "bsonType": "object",
+          "required": [
+            "seq",
+            "elapsed_ms",
+            "type",
+            "user_id"
+          ],
+          "properties": {
+            "seq": {
+              "bsonType": "int"
+            },
+            "elapsed_ms": {
+              "bsonType": "long"
+            },
+            "type": {
+              "bsonType": "string"
+            },
+            "user_id": {
+              "bsonType": "int"
+            },
+            "card_type_id": {
+              "bsonType": "int"
+            },
+            "action": {
+              "bsonType": "string"
+            },
+            "result": {
+              "bsonType": "string"
+            },
+            "card_delta": {
+              "bsonType": "int"
+            },
+            "card_count_after": {
+              "bsonType": "int"
+            }
+          }
+        }
+      }
+    }
+  }
+}
