@@ -12,11 +12,13 @@ internal static class Program
     private const int Reveal = 3, Bell = 4, TableNotice = 50, CardsDealt = 51, TableState = 52;
     private const int Ready = 5, MatchFinished = 53, ReadyState = 54;
     private record ReadyRow(string Nickname, bool Ready);
+    private record Leader(int Rank, string Nickname, int Wins);
     private record Result(string Nickname, int Ranking, int FinalCardCount, bool IsWinner, int? Wins, int? GlobalRank);
-    private record Row(int PlayerId, string Nickname, string Face, int Remaining, bool Eliminated);
+    private record Row(int PlayerId, string Nickname, string Face, int Remaining, bool Eliminated, bool Left);
     private record Reply(int Type, int UserId, int PlayerId, string? Nickname, string? Message,
                          long MatchId, long BoardVersion, int PlayerCount, int CardCount, int TurnPlayerId, Row[]? Players,
-                         string? LastSurvivor, bool Saved, Result[]? Results, ReadyRow[]? ReadyPlayers);
+                         string? LastSurvivor, bool Saved, Result[]? Results, ReadyRow[]? ReadyPlayers,
+                         Leader[]? TopThree);
     private static volatile Reply? _displayed;
 
     public static async Task<int> Main()
@@ -94,6 +96,13 @@ internal static class Program
             ?? throw new InvalidDataException("서버 응답이 비어 있습니다.");
     }
 
+    private static void WriteColored(string text, ConsoleColor color)
+    {
+        Console.ForegroundColor = color;
+        try { Console.Write(text); }
+        finally { Console.ResetColor(); }
+    }
+
     private static void RenderTable(Reply state, string? nickname)
     {
         if (!Console.IsOutputRedirected) Console.Clear();
@@ -103,18 +112,22 @@ internal static class Program
         foreach (var row in state.Players!)
         {
             bool active = row.PlayerId == state.TurnPlayerId;
-            if (active) Console.ForegroundColor = ConsoleColor.Green;
-            try
+            if (active) WriteColored($"▶ {row.Nickname}", ConsoleColor.Green);
+            else Console.Write($"  {row.Nickname}");
+            Console.Write(" : ");
+            if (row.Face.Length == 0) Console.Write("-");
+            else WriteColored(row.Face, row.Face[0] switch
             {
-                Console.WriteLine($"{row.Nickname} : {(row.Face.Length == 0 ? "-" : row.Face)}{(row.Eliminated ? " [탈락]" : "")}");
-            }
-            finally
-            {
-                if (active) Console.ResetColor();
-            }
+                '%' => ConsoleColor.Blue,
+                '@' => ConsoleColor.Red,
+                '#' => ConsoleColor.Yellow,
+                '&' => ConsoleColor.Green,
+                _ => ConsoleColor.Gray
+            });
+            Console.WriteLine(row.Left ? " [퇴장]" : row.Eliminated ? " [탈락]" : "");
         }
         Console.WriteLine();
-        Console.WriteLine("초록색으로 표시된 플레이어 차례입니다.");
+        Console.WriteLine("▶ 표시가 있는 플레이어 차례입니다.");
         Console.WriteLine("R 카드 내기  |  F 종 치기  |  Q 종료");
     }
 
@@ -124,6 +137,7 @@ internal static class Program
         Console.WriteLine($"게임 종료 · {packet.MatchId}판 · {packet.LastSurvivor} 승리!");
         Console.WriteLine(packet.Message);
         Console.WriteLine();
+        Console.WriteLine("이번 판 순위");
         foreach (var row in packet.Results!)
         {
             string stats = row.Wins.HasValue ? $" · 누적 {row.Wins}승 · 전체 {row.GlobalRank}위" : "";
@@ -134,6 +148,12 @@ internal static class Program
         if (!packet.Saved) Console.WriteLine("경기 결과 저장 실패. 서버 로그를 확인하세요.");
         else if (packet.Results.Any(r => !r.Wins.HasValue)) Console.WriteLine("결과 저장 완료 · 랭킹 조회 실패");
         else Console.WriteLine("경기 결과 저장 완료");
+        if (packet.TopThree is { Length: > 0 })
+        {
+            Console.WriteLine("\n전체 누적 승수 TOP 3");
+            foreach (var leader in packet.TopThree)
+                Console.WriteLine($"{leader.Rank}위  {leader.Nickname} · {leader.Wins}승");
+        }
     }
 
     private static void RenderReady(Reply packet)

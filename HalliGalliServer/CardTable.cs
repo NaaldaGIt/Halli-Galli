@@ -22,6 +22,8 @@ internal sealed class CardTable
     private long _version;
     private readonly List<Card> _pile = new(Seats * HandSize);
     private readonly List<ClientSession> _players = new();
+    // 접속 대기열과 달리 경기 좌석은 판이 끝날 때까지 고정한다.
+    private ClientSession[] _seats = Array.Empty<ClientSession>();
     private readonly Dictionary<ClientSession, Queue<Card>> _hands = new();
     private readonly Dictionary<int, int> _places = new();
     private readonly SaveQueue _saves = new();
@@ -85,27 +87,12 @@ internal sealed class CardTable
                 }
                 if (_match != null && _hands.ContainsKey(player) && !join)
                 {
-                    var log = _match;
-                    long id = log.MatchId;
-                    log.EndedAt = DateTime.UtcNow;
-                    log.Players = _hands.Select(pair => new LogPlayer
-                    {
-                        UserId = pair.Key.DbPlayerId, Nickname = pair.Key.Nickname,
-                        FinalCardCount = pair.Value.Count
-                    }).ToList();
-                    ResetMatch();
-                    await MatchRepository.AbortAsync(id);
-                    if (MongoStore.IsAvailable)
-                    {
-                        try { await MatchLogRepository.InsertAsync(log); }
-                        catch (Exception ex) { Console.WriteLine($"[Mongo] 판 {id} 기록 실패: {ex.Message}"); }
-                    }
-                    Console.WriteLine($"[중단] 판 {id} · 참가자 퇴장");
-                    await NotifyAsync(_players, "참가자가 나가 경기를 중단했습니다.");
+                    await LeaveMatchAsync(player);
+                    continue;
                 }
                 if (_match == null) await StartIfReadyAsync();
                 else if (join && !_hands.ContainsKey(player))
-                    await NotifyAsync(new[] { player }, "게임 진행 중입니다. 빈자리를 기다립니다.");
+                    await NotifyAsync(new[] { player }, "게임 진행 중입니다. 다음 경기까지 기다려 주세요.");
             }
             catch (Exception ex)
             {
@@ -115,9 +102,28 @@ internal sealed class CardTable
         }
     }
 
+    private async Task LeaveMatchAsync(ClientSession player)
+    {
+        var log = _match!;
+        var hand = _hands[player];
+        int removed = hand.Count;
+        hand.Clear();
+        log.Events.Add(new LogEvent
+        {
+            Seq = log.Events.Count + 1, Type = "player_left", UserId = player.DbPlayerId,
+            ElapsedMs = (long)(DateTime.UtcNow - log.StartedAt).TotalMilliseconds,
+            CardDelta = -removed, CardCountAfter = 0
+        });
+        // 이미 탈락한 참가자가 창을 닫아도 순위와 턴은 다시 계산하지 않는다.
+        if (removed > 0) Eliminate(player);
+        _version++;
+        await PublishOrFinishAsync($"{player.Nickname}님이 퇴장했습니다.");
+    }
+
     private void ResetMatch()
     {
         _match = null;
+        _seats = Array.Empty<ClientSession>();
         _hands.Clear();
         _places.Clear();
         _pile.Clear();
@@ -138,7 +144,7 @@ internal sealed class CardTable
     private async Task StartIfReadyAsync()
     {
         var seats = _players.Take(Seats).ToArray();
-        if (_finishedId != null && _ready.Count < Seats)
+        if (_finishedId != null && (seats.Length != Seats || !seats.All(_ready.Contains)))
         {
             await BroadcastReadyAsync();
             return;
@@ -167,6 +173,7 @@ internal sealed class CardTable
         }
         _finishedId = null;
         _ready.Clear();
+        _seats = seats;
         _version = 0;
         _turn = 0;
         for (int i = 0; i < Seats; i++)
@@ -216,11 +223,11 @@ internal sealed class CardTable
         if (matches.Length == 0)
         {
             judgement.Result = "fail";
-            int seat = _players.IndexOf(player);
+            int seat = Array.IndexOf(_seats, player);
             int before = hand.Count;
             for (int offset = 1; offset < Seats && hand.Count > 0; offset++)
             {
-                var recipient = _players[(seat + offset) % Seats];
+                var recipient = _seats[(seat + offset) % Seats];
                 var target = _hands[recipient];
                 if (target.Count == 0) continue;
                 var card = hand.Dequeue();
@@ -267,7 +274,7 @@ internal sealed class CardTable
             await NotifyAsync(new[] { player }, hand.Count == 0 ? "탈락한 플레이어는 카드를 낼 수 없습니다." : "마지막 생존자가 결정되었습니다.");
             return;
         }
-        if (_players[_turn] != player)
+        if (_seats[_turn] != player)
         {
             await NotifyAsync(new[] { player }, "내 차례가 아닙니다.");
             return;
@@ -303,7 +310,7 @@ internal sealed class CardTable
             UserId = player.DbPlayerId, CardCountAfter = 0
         });
         if (_hands.Values.Count(hand => hand.Count > 0) == 1) _turn = -1;
-        else if (_players[_turn] == player) AdvanceTurn();
+        else if (_seats[_turn] == player) AdvanceTurn();
         return $"{player.Nickname} 탈락";
     }
 
@@ -316,7 +323,7 @@ internal sealed class CardTable
         }
 
         var log = _match!;
-        var seats = _players.Take(Seats).ToArray();
+        var seats = _seats;
         var winner = seats.Single(p => _hands[p].Count > 0);
         _places.Add(winner.DbPlayerId, 1);
         log.EndedAt = DateTime.UtcNow;
@@ -332,15 +339,16 @@ internal sealed class CardTable
             ElapsedMs = (long)(log.EndedAt - log.StartedAt).TotalMilliseconds
         });
 
-        // 완료된 판만 정리하고 네 명의 좌석과 연결은 그대로 둔다.
+        // 결과는 원래 참가자 기준으로 저장하고, 재경기에는 접속 중인 사람만 포함한다.
         ResetMatch();
         bool saved = await _saves.EnqueueAsync(new MatchRecord(log.MatchId, log, new() { winner.DbPlayerId }));
         var standings = new Dictionary<int, (int Wins, int Rank)>();
+        var ranking = new List<PlayerRecord>();
         if (saved)
         {
             try
             {
-                var ranking = await RankingRepository.TopAsync();
+                ranking = await RankingRepository.TopAsync();
                 for (int i = 0; i < ranking.Count; i++)
                     standings[ranking[i].Id] = (ranking[i].Wins, i + 1);
             }
@@ -362,9 +370,12 @@ internal sealed class CardTable
         var result = new
         {
             Type = PacketType.MATCH_FINISHED, log.MatchId, LastSurvivor = winner.Nickname,
-            Message = message, Saved = saved, Results = results, ReadyPlayers = ReadyRows()
+            Message = message, Saved = saved, Results = results, ReadyPlayers = ReadyRows(),
+            TopThree = ranking.Take(3).Select((p, i) => new { Rank = i + 1, p.Nickname, p.Wins }).ToArray()
         };
-        await Task.WhenAll(seats.Select(p => p.SendAsync(result)));
+        await Task.WhenAll(_players.Take(Seats).Select(p => seats.Contains(p)
+            ? p.SendAsync(result)
+            : p.SendAsync(new { Type = PacketType.READY_STATE, MatchId = log.MatchId, ReadyPlayers = result.ReadyPlayers })));
     }
 
     private void AdvanceTurn()
@@ -372,7 +383,7 @@ internal sealed class CardTable
         for (int offset = 1; offset < Seats; offset++)
         {
             int next = (_turn + offset) % Seats;
-            if (_hands[_players[next]].Count == 0) continue;
+            if (_hands[_seats[next]].Count == 0) continue;
             _turn = next;
             return;
         }
@@ -381,14 +392,14 @@ internal sealed class CardTable
 
     private Task BroadcastTableAsync(int type, string? message = null)
     {
-        var seats = _players.Take(Seats).ToArray();
+        var seats = _seats;
         var rows = seats.Select((s, i) => new
         {
             s.PlayerId, s.Nickname,
             Face = _visible[i] is Card c ? new string(c.Fruit[0], c.FruitCount) : "",
-            Remaining = _hands[s].Count, Eliminated = _hands[s].Count == 0
+            Remaining = _hands[s].Count, Eliminated = _hands[s].Count == 0, Left = !_players.Contains(s)
         }).ToArray();
-        return Task.WhenAll(seats.Select(s => s.SendAsync(new
+        return Task.WhenAll(seats.Where(_players.Contains).Select(s => s.SendAsync(new
         {
             Type = type, _match!.MatchId, BoardVersion = _version, Message = message,
             PlayerCount = Seats, CardCount = _hands[s].Count,
