@@ -1,6 +1,7 @@
 using System;
 using System.Net.Sockets;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 
@@ -26,14 +27,14 @@ namespace HalliGalliServer
         // ═══════════════════════════════════════
 
         /// <summary>객체를 JSON으로 변환해서 전송</summary>
-        public static async Task SendAsync(Socket socket, object packet)
+        public static async Task SendAsync(Socket socket, object packet, CancellationToken token = default)
         {
             string json = JsonConvert.SerializeObject(packet);
-            await SendAsync(socket, json);
+            await SendAsync(socket, json, token);
         }
 
         /// <summary>JSON 문자열을 전송</summary>
-        public static async Task SendAsync(Socket socket, string json)
+        public static async Task SendAsync(Socket socket, string json, CancellationToken token = default)
         {
             // 1. 문자열을 바이트 배열로 변환 (UTF-8)
             byte[] body = Encoding.UTF8.GetBytes(json);
@@ -50,7 +51,7 @@ namespace HalliGalliServer
             int sent = 0;
             while (sent < packet.Length)
             {
-                int n = await socket.SendAsync(packet.AsMemory(sent), SocketFlags.None);
+                int n = await socket.SendAsync(packet.AsMemory(sent), SocketFlags.None, token);
                 if (n == 0) throw new System.IO.EndOfStreamException();
                 sent += n;
             }
@@ -64,10 +65,10 @@ namespace HalliGalliServer
         /// 패킷 하나를 받아서 JSON 문자열로 반환
         /// 연결이 끊기면 null 반환
         /// </summary>
-        public static async Task<string?> ReceiveAsync(Socket socket)
+        public static async Task<string?> ReceiveAsync(Socket socket, CancellationToken token = default)
         {
             // 1. 길이 헤더 4바이트 먼저 읽기
-            byte[]? headerBytes = await ReceiveExactAsync(socket, 4);
+            byte[]? headerBytes = await ReceiveExactAsync(socket, 4, token);
             if (headerBytes == null) return null;
 
             int bodyLength = BitConverter.ToInt32(headerBytes, 0);
@@ -80,7 +81,7 @@ namespace HalliGalliServer
             }
 
             // 2. 그 길이만큼 본문 읽기
-            byte[]? bodyBytes = await ReceiveExactAsync(socket, bodyLength);
+            byte[]? bodyBytes = await ReceiveExactAsync(socket, bodyLength, token);
             if (bodyBytes == null) return null;
 
             // 3. UTF-8 문자열로 변환
@@ -94,7 +95,7 @@ namespace HalliGalliServer
         /// 100바이트를 요청해도 30바이트만 올 수 있어요.
         /// 그래서 다 받을 때까지 반복합니다.
         /// </summary>
-        private static async Task<byte[]?> ReceiveExactAsync(Socket socket, int count)
+        private static async Task<byte[]?> ReceiveExactAsync(Socket socket, int count, CancellationToken token)
         {
             byte[] buffer = new byte[count];
             int received = 0;
@@ -102,8 +103,7 @@ namespace HalliGalliServer
             while (received < count)
             {
                 int n = await socket.ReceiveAsync(
-                    new ArraySegment<byte>(buffer, received, count - received),
-                    SocketFlags.None);
+                    buffer.AsMemory(received), SocketFlags.None, token);
 
                 // 0이 오면 상대가 연결을 끊은 것
                 if (n == 0) return null;

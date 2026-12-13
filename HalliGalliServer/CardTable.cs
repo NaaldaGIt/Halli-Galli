@@ -13,7 +13,24 @@ internal sealed class CardTable
     public const int Seats = 4, HandSize = 14;
 
     // 입퇴장, 카드 공개, 종 판정을 한 큐에서 처리해 공개 도중 판정하지 않는다.
-    private enum Command { Join, Leave, Input }
+    private enum Command { Join, Leave, Input, Wake }
+    private const int TurnSeconds = 10, ReadySeconds = 20;
+    // 턴과 재경기 대기는 동시에 존재하지 않는다. 마감 시각은 큐 소비자만 변경한다.
+    private long _deadline;
+
+    private void SetDeadline(ClientSession player, int seconds)
+    {
+        _deadline = Stopwatch.GetTimestamp() + seconds * Stopwatch.Frequency;
+        _ = WakeAsync(player, _deadline);
+    }
+
+    private async Task WakeAsync(ClientSession player, long deadline)
+    {
+        long remaining;
+        while ((remaining = deadline - Stopwatch.GetTimestamp()) > 0)
+            await Task.Delay((int)Math.Ceiling(remaining * 1000.0 / Stopwatch.Frequency));
+        Enqueue(player, Command.Wake);
+    }
     private record Entry(ClientSession Player, Command Action, string? Json, long Order, long Ticks, DateTime ReceivedAt);
     private record Input(int Type, long? MatchId, long? BoardVersion, long? ClientTimestamp);
     private readonly Channel<Entry> _changes = Channel.CreateUnbounded<Entry>(new() { SingleReader = true });
@@ -56,6 +73,14 @@ internal sealed class CardTable
             var player = entry.Player;
             try
             {
+                // 이전 턴의 알림은 현재 마감에 영향을 주지 않는다. 입력은 수신 시각 순으로 판정한다.
+                if (_deadline != 0 && entry.Ticks >= _deadline)
+                {
+                    _deadline = 0;
+                    if (_match != null) await RevealAsync(_seats[_turn], automatic: true);
+                    else if (_finishedId != null) await StartIfReadyAsync(countdownExpired: true);
+                }
+                if (entry.Action == Command.Wake) continue;
                 if (entry.Action == Command.Input)
                 {
                     Input? input;
@@ -74,7 +99,11 @@ internal sealed class CardTable
                 }
                 bool join = entry.Action == Command.Join;
                 if (join) _players.Add(player);
-                else if (!_players.Remove(player)) continue;
+                else
+                {
+                    if (_finishedId != null && _players.Take(Seats).Contains(player)) _deadline = 0;
+                    if (!_players.Remove(player)) continue;
+                }
                 if (!join)
                 {
                     _ready.Remove(player);
@@ -122,6 +151,7 @@ internal sealed class CardTable
 
     private void ResetMatch()
     {
+        _deadline = 0;
         _match = null;
         _seats = Array.Empty<ClientSession>();
         _hands.Clear();
@@ -137,17 +167,26 @@ internal sealed class CardTable
 
     private Task BroadcastReadyAsync()
     {
-        var state = new { Type = PacketType.READY_STATE, MatchId = _finishedId, ReadyPlayers = ReadyRows() };
+        var state = new { Type = PacketType.READY_STATE, MatchId = _finishedId, ReadyPlayers = ReadyRows(),
+            AutoStartSeconds = _deadline != 0 ? ReadySeconds : 0 };
         return Task.WhenAll(_players.Take(Seats).Select(p => p.SendAsync(state)));
     }
 
-    private async Task StartIfReadyAsync()
+    private async Task StartIfReadyAsync(bool countdownExpired = false)
     {
         var seats = _players.Take(Seats).ToArray();
-        if (_finishedId != null && (seats.Length != Seats || !seats.All(_ready.Contains)))
+        if (_finishedId != null)
         {
-            await BroadcastReadyAsync();
-            return;
+            int ready = seats.Count(_ready.Contains);
+            bool canWait = seats.Length == Seats && ready == Seats - 1 && seats.All(p => p.LoggedIn);
+            if (ready < Seats && !(canWait && countdownExpired))
+            {
+                if (!canWait) _deadline = 0;
+                else if (_deadline == 0) SetDeadline(seats[0], ReadySeconds);
+                await BroadcastReadyAsync();
+                return;
+            }
+            _deadline = 0;
         }
         if (_players.Count < Seats)
         {
@@ -180,6 +219,7 @@ internal sealed class CardTable
             _hands.Add(seats[i], new Queue<Card>(deck.AsSpan(i * HandSize, HandSize).ToArray()));
         Console.WriteLine($"[시작] 판 {_match.MatchId} · " +
             string.Join(", ", seats.Select(s => $"{s.Nickname} {_hands[s].Count}장")));
+        SetDeadline(_seats[_turn], TurnSeconds);
         await BroadcastTableAsync(PacketType.CARDS_DEALT);
     }
 
@@ -261,7 +301,7 @@ internal sealed class CardTable
             $"[종 판정 성공] {player.Nickname} · {string.Join(", ", matches)} 합계 5개 · {won.Length}장 획득");
     }
 
-    private async Task RevealAsync(ClientSession player)
+    private async Task RevealAsync(ClientSession player, bool automatic = false)
     {
         if (!player.LoggedIn) return;
         if (_match == null || !_hands.TryGetValue(player, out var hand))
@@ -287,13 +327,14 @@ internal sealed class CardTable
         _match.Events.Add(new LogEvent
         {
             Seq = _match.Events.Count + 1, Type = "card_reveal",
+            Action = automatic ? "timeout" : null,
             ElapsedMs = (long)(DateTime.UtcNow - _match.StartedAt).TotalMilliseconds,
             UserId = player.DbPlayerId, CardTypeId = card.CardTypeId,
             CardDelta = -1, CardCountAfter = hand.Count
         });
 
-        string? message = null;
-        if (hand.Count == 0) message = Eliminate(player);
+        string? message = automatic ? $"{player.Nickname} 시간 초과 · 카드 자동 공개" : null;
+        if (hand.Count == 0) message = (automatic ? message + " · " : "") + Eliminate(player);
         else AdvanceTurn();
         await PublishOrFinishAsync(message);
     }
@@ -385,6 +426,7 @@ internal sealed class CardTable
             int next = (_turn + offset) % Seats;
             if (_hands[_seats[next]].Count == 0) continue;
             _turn = next;
+            SetDeadline(_seats[next], TurnSeconds);
             return;
         }
         _turn = -1;
@@ -403,7 +445,7 @@ internal sealed class CardTable
         {
             Type = type, _match!.MatchId, BoardVersion = _version, Message = message,
             PlayerCount = Seats, CardCount = _hands[s].Count,
-            TurnPlayerId = seats[_turn].PlayerId, Players = rows
+            TurnPlayerId = seats[_turn].PlayerId, TurnSeconds, Players = rows
         })));
     }
 

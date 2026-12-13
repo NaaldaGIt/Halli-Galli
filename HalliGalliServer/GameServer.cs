@@ -7,23 +7,6 @@ using System.Threading.Tasks;
 
 namespace HalliGalliServer
 {
-    /// <summary>
-    /// 할리갈리 게임 서버
-    ///
-    /// ═══════════════════════════════════════════════
-    /// [3주차 — TICKET-002]
-    /// "클라팀이 접속 테스트를 원합니다"
-    ///
-    /// 오늘 하는 것:
-    ///   - 서버 열기 (포트 7777)
-    ///   - 클라이언트 접속 받기
-    ///   - 로그인 처리 (닉네임 받고 환영 메시지 보내기)
-    ///   - 입장/퇴장 알림 브로드캐스트
-    ///
-    /// 다음 주에 할 것:
-    ///   - 100명 동시 접속 처리 (async 개선)
-    /// ═══════════════════════════════════════════════
-    /// </summary>
     public class GameServer
     {
         public static GameServer Instance { get; private set; } = null!;
@@ -51,11 +34,9 @@ namespace HalliGalliServer
         {
             PrintBanner();
 
-            // ── 8주차 : DB 확인 → 저장 작업자 시작 ──
             //   MySQL이 복구되면 다음 로그인 요청에서 다시 연결한다.
             await Db.CheckAsync();
 
-            // ── 9주차 : Redis 연결 → 랭킹이 비어 있으면 MySQL 에서 채우기 ──
             //   Redis 가 없어도 서버는 뜹니다. 랭킹만 MySQL 에서 읽습니다.
             try
             {
@@ -70,7 +51,6 @@ namespace HalliGalliServer
             //   Redis 를 재시작하면 데이터가 비어 있을 수 있습니다 → 다시 붙는 순간 확인
             RedisCache.Reconnected += () => _ = RankingCache.EnsureFilledAsync("재연결");
 
-            // ── 10주차 : MongoDB 연결 (판 로그) ──
             //   MongoDB 가 없어도 서버는 뜹니다. 판 로그만 남지 않습니다.
             try
             {
@@ -123,16 +103,6 @@ namespace HalliGalliServer
         }
 
 
-        // ═══════════════════════════════════════
-        // [8주차] 서버 콘솔 명령
-        //
-        //   rank     랭킹 TOP 10 — Redis 에서 (9주차). Redis 가 없으면 MySQL
-        //   rankdb   랭킹 TOP 10 — MySQL 에서 (8주차 그대로, 비교용)
-        //   rebuild  Redis 랭킹을 MySQL 로 다시 채우기
-        //   who    지금 접속자
-        //   log 닉네임     최근 판 5개 — MongoDB (10주차)
-        //   replay 판번호  그 판에 일어난 일 — MongoDB (10주차)
-        // ═══════════════════════════════════════
         private async Task ConsoleCommandLoopAsync()
         {
             await Task.Yield();
@@ -142,7 +112,6 @@ namespace HalliGalliServer
                 string? line = await Task.Run(() => Console.ReadLine());
                 if (line == null) return;            // 입력이 없는 환경(서비스 등)
 
-                // ── 10주차 : 인자가 있는 명령 (log 홍길동 · replay 7) ──
                 string trimmed = line.Trim();
                 if (trimmed.StartsWith("log "))
                 {
@@ -186,7 +155,6 @@ namespace HalliGalliServer
             }
         }
 
-        // ── 10주차 : 판 로그 (MongoDB) ──
         private static async Task PrintRecentLogsAsync(string nickname)
         {
             if (!MongoStore.IsAvailable) { Console.WriteLine("  MongoDB 가 연결되어 있지 않습니다."); return; }
@@ -227,7 +195,6 @@ namespace HalliGalliServer
             catch (Exception ex) { Console.WriteLine($"  읽지 못했습니다 : {ex.GetType().Name}"); }
         }
 
-        // ── 9주차 : rank 는 Redis 에서 ──
         private static async Task PrintRankingAsync()
         {
             if (!RedisCache.IsAvailable)
@@ -279,7 +246,6 @@ namespace HalliGalliServer
             }
         }
 
-        // ── 8주차 그대로 : MySQL 에서 ──
         private static async Task PrintRankingFromDbAsync()
         {
             if (!Db.IsAvailable)
@@ -313,24 +279,7 @@ namespace HalliGalliServer
             Console.WriteLine($"[현재 접속자] {_sessions.Count}명");
         }
 
-        // ═══════════════════════════════════════
-        // [5주차 추가] UDP 서버가 쓰는 조회 함수
-        // ═══════════════════════════════════════
-
-        /// <summary>플레이어 ID로 세션 찾기</summary>
-        public ClientSession? FindSession(int playerId)
-        {
-            _sessions.TryGetValue(playerId, out ClientSession? session);
-            return session?.LoggedIn == true ? session : null;
-        }
-
-        // ═══════════════════════════════════════
-        // [8주차] 계정 중복 접속 막기
-        //
-        //   DB id → 접속 번호
-        //   TryAdd 는 "없으면 넣기" 를 한 번에 합니다.
-        //   두 명이 동시에 같은 계정으로 들어와도 한 명만 성공합니다.
-        // ═══════════════════════════════════════
+        // DB 계정 하나당 한 연결만 허용한다.
         private readonly ConcurrentDictionary<int, int> _accounts = new();
 
         public bool TryClaimAccount(int dbPlayerId, int playerId)
@@ -339,31 +288,12 @@ namespace HalliGalliServer
         public void ReleaseAccount(int dbPlayerId, int playerId)
             => _accounts.TryRemove(new System.Collections.Generic.KeyValuePair<int, int>(dbPlayerId, playerId));
 
-        /// <summary>[9주차] DB id 로 접속 중인 세션 찾기 (없으면 null)</summary>
-        public ClientSession? FindSessionByDbId(int dbPlayerId)
-            => _accounts.TryGetValue(dbPlayerId, out int playerId) ? FindSession(playerId) : null;
-
         /// <summary>현재 접속 중인 세션 전체</summary>
         public System.Collections.Generic.List<ClientSession> GetSessions()
         {
             return new System.Collections.Generic.List<ClientSession>(_sessions.Values).FindAll(s => s.LoggedIn);
         }
 
-        // ═══════════════════════════════════════
-        // 브로드캐스트 — 모든 접속자에게 전송
-        // ═══════════════════════════════════════
-        public void Broadcast(object packet, int exceptPlayerId = -1)
-        {
-            foreach (var pair in _sessions)
-            {
-                if (!pair.Value.LoggedIn || pair.Key == exceptPlayerId) continue;
-                _ = pair.Value.SendAsync(packet);
-            }
-        }
-
-        // ═══════════════════════════════════════
-        // 시작 화면
-        // ═══════════════════════════════════════
         private void PrintBanner()
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;

@@ -5,24 +5,6 @@ using MongoDB.Driver;
 
 namespace HalliGalliServer
 {
-    /// <summary>
-    /// ═══════════════════════════════════════════════
-    ///  [10주차] MongoDB 연결 담당
-    ///
-    ///  ── MySQL · Redis 와 비교 ──
-    ///
-    ///              MySQL                 Redis                     MongoDB
-    ///    ───────   ───────────────────   ───────────────────────   ─────────────────────────
-    ///    연결      함수마다 열고 닫기     ConnectionMultiplexer 하나   MongoClient 하나 (안에 풀)
-    ///    이름      데이터베이스 · 테이블   키                          데이터베이스 · 컬렉션
-    ///    한 건     한 줄 (칸이 정해짐)     값 하나 · 자료구조           문서 하나 (JSON, 모양 자유)
-    ///
-    ///  ★ MongoClient 도 Redis 처럼 하나를 끝까지 같이 씁니다.
-    ///    안에 커넥션 풀이 있어서 여러 쓰레드가 같이 써도 됩니다. (공식 문서 권장)
-    ///
-    ///  ★ MongoDB 가 없어도 서버는 뜹니다. 판 로그만 남지 않습니다.
-    /// ═══════════════════════════════════════════════
-    /// </summary>
     public static class MongoStore
     {
         public const string DB_NAME   = "halligalli";
@@ -48,18 +30,6 @@ namespace HalliGalliServer
 
             try
             {
-                // ═══════════════════════════════════════
-                // TODO 1 : MongoDB 연결 확인
-                //
-                //   1. var client = new MongoClient(config);     ← 아직 연결 안 함 (처음 명령 때 붙음)
-                //   2. IMongoDatabase db = client.GetDatabase(DB_NAME);
-                //   3. ping 명령으로 진짜 붙는지 확인
-                //        await db.RunCommandAsync<BsonDocument>(new BsonDocument("ping", 1));
-                //      MySQL 의 SELECT VERSION() · Redis 의 PING 과 같은 역할
-                //   4. "[Mongo] 연결 성공 — halligalli" 출력하고 _db 에 저장
-                //
-                //   ★ 서버가 꺼져 있으면 serverSelectionTimeoutMS(3초) 뒤에 TimeoutException
-                // ═══════════════════════════════════════
                 var client = new MongoClient(config);
                 IMongoDatabase db = client.GetDatabase(DB_NAME);
 

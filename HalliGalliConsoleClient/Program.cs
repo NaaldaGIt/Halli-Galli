@@ -11,6 +11,9 @@ internal static class Program
     private const int Login = 1, Welcome = 11, LoginFailed = 13;
     private const int Reveal = 3, Bell = 4, TableNotice = 50, CardsDealt = 51, TableState = 52;
     private const int Ready = 5, MatchFinished = 53, ReadyState = 54;
+    private const int Ping = 6, Pong = 14;
+    private static readonly SemaphoreSlim Sending = new(1, 1);
+    private static readonly TimeSpan HeartbeatTimeout = TimeSpan.FromSeconds(15);
     private record ReadyRow(string Nickname, bool Ready);
     private record Leader(int Rank, string Nickname, int Wins);
     private record Result(string Nickname, int Ranking, int FinalCardCount, bool IsWinner, int? Wins, int? GlobalRank);
@@ -18,7 +21,7 @@ internal static class Program
     private record Reply(int Type, int UserId, int PlayerId, string? Nickname, string? Message,
                          long MatchId, long BoardVersion, int PlayerCount, int CardCount, int TurnPlayerId, Row[]? Players,
                          string? LastSurvivor, bool Saved, Result[]? Results, ReadyRow[]? ReadyPlayers,
-                         Leader[]? TopThree);
+                         Leader[]? TopThree, int TurnSeconds, int AutoStartSeconds);
     private static volatile Reply? _displayed;
 
     public static async Task<int> Main()
@@ -68,7 +71,7 @@ internal static class Program
         return 1;
     }
 
-    // TestClient와 같은 TCP 형식: 4바이트 본문 길이 + UTF-8 JSON.
+    // TCP 형식: 4바이트 본문 길이 + UTF-8 JSON.
     private static async Task<Reply> LoginAsync(NetworkStream stream, string nickname, CancellationToken token)
     {
         await SendAsync(stream, new { Type = Login, Nickname = nickname }, token);
@@ -81,7 +84,25 @@ internal static class Program
         byte[] frame = new byte[4 + body.Length];
         BinaryPrimitives.WriteInt32LittleEndian(frame, body.Length);
         body.CopyTo(frame, 4);
-        await stream.WriteAsync(frame, token);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            await Sending.WaitAsync(timeout.Token);
+            try { await stream.WriteAsync(frame, timeout.Token); }
+            finally { Sending.Release(); }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new IOException("송신 시간이 3초를 초과했습니다.");
+        }
+    }
+
+    private static async Task HeartbeatAsync(NetworkStream stream, CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        while (await timer.WaitForNextTickAsync(token))
+            await SendAsync(stream, new { Type = Ping }, token);
     }
 
     private static async Task<Reply> ReceiveAsync(NetworkStream stream, CancellationToken token)
@@ -127,7 +148,7 @@ internal static class Program
             Console.WriteLine(row.Left ? " [퇴장]" : row.Eliminated ? " [탈락]" : "");
         }
         Console.WriteLine();
-        Console.WriteLine("▶ 표시가 있는 플레이어 차례입니다.");
+        Console.WriteLine($"▶ 현재 차례  |  턴당 {state.TurnSeconds}초  |  시간 초과 시 자동 공개");
         Console.WriteLine("R 카드 내기  |  F 종 치기  |  Q 종료");
     }
 
@@ -169,19 +190,33 @@ internal static class Program
             if (seat.Ready) Console.ResetColor();
         }
         if (seats.Length < 4) Console.WriteLine($"빈자리 {4 - seats.Length}명");
+        if (packet.AutoStartSeconds > 0)
+            Console.WriteLine($"3명 준비 후 {packet.AutoStartSeconds}초 뒤 자동 시작 · 전원 준비 시 즉시 시작");
         Console.WriteLine("F 준비  |  Q 종료");
     }
 
     private static async Task ReceiveTableAsync(NetworkStream stream, string? nickname, CancellationToken token)
     {
+        using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(token);
+        watchdog.CancelAfter(HeartbeatTimeout);
         while (!token.IsCancellationRequested)
         {
-            var packet = await ReceiveAsync(stream, token);
+            Reply packet;
+            try { packet = await ReceiveAsync(stream, watchdog.Token); }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                throw new IOException("15초 동안 서버의 Heartbeat 응답이 없습니다.");
+            }
+            if (packet.Type == Pong)
+            {
+                watchdog.CancelAfter(HeartbeatTimeout);
+                continue;
+            }
             if (packet.Type is MatchFinished or ReadyState && packet.ReadyPlayers != null)
             {
                 var previous = _displayed;
                 if (packet.Type == ReadyState && previous?.MatchId == packet.MatchId)
-                    packet = previous with { ReadyPlayers = packet.ReadyPlayers };
+                    packet = previous with { ReadyPlayers = packet.ReadyPlayers, AutoStartSeconds = packet.AutoStartSeconds };
                 _displayed = packet;
                 RenderReady(packet);
                 continue;
@@ -198,12 +233,13 @@ internal static class Program
     {
         using var stop = new CancellationTokenSource();
         var receiving = ReceiveTableAsync(stream, nickname, stop.Token);
+        var heartbeat = HeartbeatAsync(stream, stop.Token);
         try
         {
-            while (!receiving.IsCompleted)
+            while (!receiving.IsCompleted && !heartbeat.IsCompleted)
             {
                 var key = Task.Run(() => Console.ReadKey(intercept: true).Key);
-                if (await Task.WhenAny(receiving, key) == receiving) break;
+                if (await Task.WhenAny(receiving, heartbeat, key) != key) break;
                 var pressed = await key;
                 var state = _displayed;
                 if (pressed == ConsoleKey.Q) return;
@@ -230,7 +266,7 @@ internal static class Program
         finally
         {
             stop.Cancel();
-            try { await receiving; }
+            try { await Task.WhenAll(receiving, heartbeat); }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         }
     }
