@@ -39,7 +39,8 @@ namespace HalliGalliServer
         /// <summary>다시 시도하기 전에 기다리는 시간</summary>
         private const int RETRY_DELAY_MS = 2000;
 
-        private readonly Channel<MatchRecord> _channel = Channel.CreateUnbounded<MatchRecord>();
+        private record Request(MatchRecord Match, TaskCompletionSource<bool> Completion);
+        private readonly Channel<Request> _channel = Channel.CreateUnbounded<Request>();
 
         private int _pending;
         private long _saved;
@@ -50,14 +51,14 @@ namespace HalliGalliServer
         public long Failed  => Interlocked.Read(ref _failed);
 
         /// <summary>
-        /// 저장 요청 넣기 — GameLoop 가 부릅니다
-        ///
-        /// ★ await 가 없습니다. 넣고 바로 돌아갑니다.
+        /// 결과 화면에서 저장 성공 여부를 구분할 수 있도록 작업 완료를 알린다.
         /// </summary>
-        public void Enqueue(MatchRecord match)
+        public Task<bool> EnqueueAsync(MatchRecord match)
         {
+            var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Interlocked.Increment(ref _pending);
-            _channel.Writer.TryWrite(match);
+            _channel.Writer.TryWrite(new Request(match, completion));
+            return completion.Task;
         }
 
         /// <summary>작업자 — 서버 시작 때 한 번 띄워 두면 계속 돕니다</summary>
@@ -79,8 +80,9 @@ namespace HalliGalliServer
             //     예외가 밖으로 새면 작업자가 조용히 죽고,
             //     서버는 멀쩡해 보이는데 그 뒤로는 아무것도 저장되지 않습니다.
             // ═══════════════════════════════════════
-            await foreach (MatchRecord m in _channel.Reader.ReadAllAsync())
+            await foreach (var request in _channel.Reader.ReadAllAsync())
             {
+                var m = request.Match;
                 bool ok = false;
 
                 for (int attempt = 1; attempt <= MAX_TRY && !ok; attempt++)
@@ -122,6 +124,7 @@ namespace HalliGalliServer
                 }
 
                 Interlocked.Decrement(ref _pending);
+                request.Completion.SetResult(ok);
             }
         }
         private static async Task SaveLogAsync(MatchRecord m, long matchId)

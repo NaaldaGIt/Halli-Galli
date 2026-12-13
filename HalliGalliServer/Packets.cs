@@ -8,6 +8,7 @@ namespace HalliGalliServer
         public const int CHAT  = 2;
         public const int REVEAL = 3;
         public const int BELL = 4;
+        public const int READY = 5;
 
         // 서버 → 클라이언트
         public const int WELCOME    = 11;
@@ -15,6 +16,8 @@ namespace HalliGalliServer
         public const int TABLE_NOTICE = 50;
         public const int CARDS_DEALT = 51;
         public const int TABLE_STATE = 52;
+        public const int MATCH_FINISHED = 53;
+        public const int READY_STATE = 54;
         public const int CHAT_ECHO  = 12;
         public const int PLAYER_IN  = 20;
         public const int PLAYER_OUT = 21;

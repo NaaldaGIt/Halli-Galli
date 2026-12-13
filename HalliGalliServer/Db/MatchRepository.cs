@@ -5,7 +5,7 @@ using MySqlConnector;
 
 namespace HalliGalliServer;
 
-public sealed record MatchRecord(int RoundNo, MatchLog Log, HashSet<int> WinnerIds);
+public sealed record MatchRecord(long RoundNo, MatchLog Log, HashSet<int> WinnerIds);
 
 public static class MatchRepository
 {

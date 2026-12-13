@@ -10,10 +10,13 @@ internal static class Program
     private const int TcpPort = 7777;
     private const int Login = 1, Welcome = 11, LoginFailed = 13;
     private const int Reveal = 3, Bell = 4, TableNotice = 50, CardsDealt = 51, TableState = 52;
+    private const int Ready = 5, MatchFinished = 53, ReadyState = 54;
+    private record ReadyRow(string Nickname, bool Ready);
+    private record Result(string Nickname, int Ranking, int FinalCardCount, bool IsWinner, int? Wins, int? GlobalRank);
     private record Row(int PlayerId, string Nickname, string Face, int Remaining, bool Eliminated);
     private record Reply(int Type, int UserId, int PlayerId, string? Nickname, string? Message,
                          long MatchId, long BoardVersion, int PlayerCount, int CardCount, int TurnPlayerId, Row[]? Players,
-                         string? LastSurvivor);
+                         string? LastSurvivor, bool Saved, Result[]? Results, ReadyRow[]? ReadyPlayers);
     private static volatile Reply? _displayed;
 
     public static async Task<int> Main()
@@ -111,8 +114,42 @@ internal static class Program
             }
         }
         Console.WriteLine();
-        Console.WriteLine(state.LastSurvivor != null ? $"최후 생존자: {state.LastSurvivor}" : "초록색으로 표시된 플레이어 차례입니다.");
+        Console.WriteLine("초록색으로 표시된 플레이어 차례입니다.");
         Console.WriteLine("R 카드 내기  |  F 종 치기  |  Q 종료");
+    }
+
+    private static void RenderResults(Reply packet)
+    {
+        if (!Console.IsOutputRedirected) Console.Clear();
+        Console.WriteLine($"게임 종료 · {packet.MatchId}판 · {packet.LastSurvivor} 승리!");
+        Console.WriteLine(packet.Message);
+        Console.WriteLine();
+        foreach (var row in packet.Results!)
+        {
+            string stats = row.Wins.HasValue ? $" · 누적 {row.Wins}승 · 전체 {row.GlobalRank}위" : "";
+            if (row.IsWinner) Console.ForegroundColor = ConsoleColor.Green;
+            Console.WriteLine($"{row.Ranking}위  {row.Nickname} · 카드 {row.FinalCardCount}장{stats}");
+            if (row.IsWinner) Console.ResetColor();
+        }
+        if (!packet.Saved) Console.WriteLine("경기 결과 저장 실패. 서버 로그를 확인하세요.");
+        else if (packet.Results.Any(r => !r.Wins.HasValue)) Console.WriteLine("결과 저장 완료 · 랭킹 조회 실패");
+        else Console.WriteLine("경기 결과 저장 완료");
+    }
+
+    private static void RenderReady(Reply packet)
+    {
+        if (packet.Results != null) RenderResults(packet);
+        else if (!Console.IsOutputRedirected) Console.Clear();
+        var seats = packet.ReadyPlayers!;
+        Console.WriteLine($"\n다음 경기 준비 ({seats.Count(p => p.Ready)}/4)");
+        foreach (var seat in seats)
+        {
+            if (seat.Ready) Console.ForegroundColor = ConsoleColor.Green;
+            Console.WriteLine($"{seat.Nickname}  {(seat.Ready ? "[준비 완료]" : "[대기]")}");
+            if (seat.Ready) Console.ResetColor();
+        }
+        if (seats.Length < 4) Console.WriteLine($"빈자리 {4 - seats.Length}명");
+        Console.WriteLine("F 준비  |  Q 종료");
     }
 
     private static async Task ReceiveTableAsync(NetworkStream stream, string? nickname, CancellationToken token)
@@ -120,6 +157,15 @@ internal static class Program
         while (!token.IsCancellationRequested)
         {
             var packet = await ReceiveAsync(stream, token);
+            if (packet.Type is MatchFinished or ReadyState && packet.ReadyPlayers != null)
+            {
+                var previous = _displayed;
+                if (packet.Type == ReadyState && previous?.MatchId == packet.MatchId)
+                    packet = previous with { ReadyPlayers = packet.ReadyPlayers };
+                _displayed = packet;
+                RenderReady(packet);
+                continue;
+            }
             if (packet.Type == TableNotice) Console.WriteLine(packet.Message);
             if (packet.Type is CardsDealt or TableState && packet.Players != null)
             {
@@ -138,19 +184,26 @@ internal static class Program
             {
                 var key = Task.Run(() => Console.ReadKey(intercept: true).Key);
                 if (await Task.WhenAny(receiving, key) == receiving) break;
-                switch (await key)
+                var pressed = await key;
+                var state = _displayed;
+                if (pressed == ConsoleKey.Q) return;
+                if (state?.Type is MatchFinished or ReadyState)
                 {
-                    case ConsoleKey.R: await SendAsync(stream, new { Type = Reveal }, stop.Token); break;
+                    if (pressed == ConsoleKey.F)
+                        await SendAsync(stream, new { Type = Ready, state.MatchId }, stop.Token);
+                    continue;
+                }
+                switch (pressed)
+                {
+                    case ConsoleKey.R: await SendAsync(stream, new { Type = Reveal, MatchId = state?.MatchId }, stop.Token); break;
                     case ConsoleKey.F:
                         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                        var state = _displayed;
                         await SendAsync(stream, new
                         {
                             Type = Bell, ClientTimestamp = timestamp,
                             MatchId = state?.MatchId, BoardVersion = state?.BoardVersion
                         }, stop.Token);
                         break;
-                    case ConsoleKey.Q: return;
                 }
             }
         }
