@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+
 using System.Threading.Tasks;
+
 using MySqlConnector;
 
 namespace HalliGalliServer;
@@ -20,14 +22,20 @@ public static class RankingRepository
     public static async Task<List<PlayerRecord>> TopAsync(int n = int.MaxValue)
     {
         await using var conn = await Db.OpenAsync();
+
         await using var cmd = new MySqlCommand(Stats + " " + """
              GROUP BY p.user_id HAVING games>0
             ORDER BY wins DESC, CAST(p.user_id AS CHAR) DESC LIMIT @n
             """, conn);
+
         cmd.Parameters.AddWithValue("@n", n);
+
         await using var reader = await cmd.ExecuteReaderAsync();
+
         var rows = new List<PlayerRecord>();
+
         while (await reader.ReadAsync()) rows.Add(Read(reader));
+
         return rows;
     }
 }

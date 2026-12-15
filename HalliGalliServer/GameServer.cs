@@ -1,22 +1,36 @@
 using System;
+
 using System.Collections.Concurrent;
+
 using System.Net;
+
 using System.Net.Sockets;
+
 using System.Threading;
+
 using System.Threading.Tasks;
 
 namespace HalliGalliServer
 {
     public class GameServer
     {
-        public static GameServer Instance { get; private set; } = null!;
+        public static GameServer Instance
+        {
+            get;
+
+            private set;
+        } = null!;
 
         private const int PORT = 7777;
 
         private Socket? _listenSocket;
+
         private int _nextPlayerId = 0;
 
-        internal CardTable Table { get; } = new();
+        internal CardTable Table
+        {
+            get;
+        } = new();
 
         // 접속 중인 클라이언트 목록
         // ConcurrentDictionary : 여러 쓰레드가 동시에 접근해도 안전한 사전
@@ -41,7 +55,9 @@ namespace HalliGalliServer
             try
             {
                 if (await RedisCache.ConnectAsync())
+                {
                     await RankingCache.EnsureFilledAsync("서버 시작");
+                }
             }
             catch (NotImplementedException ex)
             {
@@ -55,7 +71,9 @@ namespace HalliGalliServer
             try
             {
                 if (await MongoStore.ConnectAsync())
+                {
                     Console.WriteLine($"[Mongo] 판 로그 {await MatchLogRepository.CountAsync()}개");
+                }
             }
             catch (NotImplementedException ex)
             {
@@ -71,6 +89,7 @@ namespace HalliGalliServer
             // ── 2단계 : 주소에 묶기 (Bind) ──
             // 0.0.0.0 = 이 컴퓨터의 모든 네트워크로 들어오는 연결을 받겠다
             IPEndPoint endPoint = new IPEndPoint(IPAddress.Any, PORT);
+
             _listenSocket.Bind(endPoint);
 
             // ── 3단계 : 대기 시작 (Listen) ──
@@ -80,6 +99,7 @@ namespace HalliGalliServer
             Console.WriteLine($"[TCP] 포트 {PORT}번에서 접속을 기다립니다...");
 
             _ = Table.RunAsync();
+
             _ = ConsoleCommandLoopAsync();
 
             // ── 4단계 : 접속 받기 (Accept) 무한 반복 ──
@@ -93,6 +113,7 @@ namespace HalliGalliServer
 
                 // 세션 만들고 목록에 추가
                 ClientSession session = new ClientSession(clientSocket, playerId);
+
                 _sessions.TryAdd(playerId, session);
 
                 Console.WriteLine($"[현재 접속자] {_sessions.Count}명");
@@ -110,18 +131,31 @@ namespace HalliGalliServer
             while (true)
             {
                 string? line = await Task.Run(() => Console.ReadLine());
-                if (line == null) return;            // 입력이 없는 환경(서비스 등)
+
+                if (line == null)
+                {
+                    return;            // 입력이 없는 환경(서비스 등)
+                }
 
                 string trimmed = line.Trim();
+
                 if (trimmed.StartsWith("log "))
                 {
                     await PrintRecentLogsAsync(trimmed.Substring(4).Trim());
+
                     continue;
                 }
                 if (trimmed.StartsWith("replay "))
                 {
-                    if (long.TryParse(trimmed.Substring(7).Trim(), out long id)) await PrintReplayAsync(id);
-                    else Console.WriteLine("  사용법 : replay 판번호   (예 : replay 7)");
+                    if (long.TryParse(trimmed.Substring(7).Trim(), out long id))
+                    {
+                        await PrintReplayAsync(id);
+                    }
+                    else
+                    {
+                        Console.WriteLine("  사용법 : replay 판번호   (예 : replay 7)");
+                    }
+
                     continue;
                 }
 
@@ -129,19 +163,23 @@ namespace HalliGalliServer
                 {
                     case "rank":
                         await PrintRankingAsync();
+
                         break;
 
                     case "rankdb":
                         await PrintRankingFromDbAsync();
+
                         break;
 
                     case "rebuild":
                         await RebuildRankingAsync();
+
                         break;
 
                     case "who":
                         foreach (var s in GetSessions())
                             Console.WriteLine($"  접속번호 {s.PlayerId} · DB id {s.DbPlayerId} · {s.Nickname}");
+
                         break;
 
                     case "":
@@ -149,7 +187,9 @@ namespace HalliGalliServer
 
                     default:
                         Console.WriteLine("  명령 : rank (Redis 랭킹) · rankdb (MySQL 랭킹) · rebuild (Redis 다시 채우기) · who (접속자)");
+
                         Console.WriteLine("         log 닉네임 (최근 판 5개 · MongoDB) · replay 판번호 (판 다시 보기 · MongoDB)");
+
                         break;
                 }
             }
@@ -157,68 +197,126 @@ namespace HalliGalliServer
 
         private static async Task PrintRecentLogsAsync(string nickname)
         {
-            if (!MongoStore.IsAvailable) { Console.WriteLine("  MongoDB 가 연결되어 있지 않습니다."); return; }
+            if (MongoStore.IsAvailable == false)
+            {
+                Console.WriteLine("  MongoDB 가 연결되어 있지 않습니다.");
+
+                return;
+            }
             try
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
+
                 var player = await PlayerRepository.FindByNicknameAsync(nickname);
-                if (player == null) return;
+
+                if (player == null)
+                {
+                    return;
+                }
+
                 var logs = await MatchLogRepository.RecentAsync(player.Id, 5);
+
                 Console.WriteLine($"  ── {nickname} 의 최근 판 {logs.Count}개 (MongoDB · {sw.Elapsed.TotalMilliseconds:0.0}ms) ──");
+
                 foreach (var log in logs)
                 {
                     var me = log.Players.Find(p => p.UserId == player.Id);
-                    if (me == null) continue;
+
+                    if (me == null)
+                    {
+                        continue;
+                    }
+
                     Console.WriteLine($"판 {log.MatchId} · {me.Ranking}위 · 카드 {me.FinalCardCount}장");
                 }
-                if (logs.Count == 0) Console.WriteLine("  판 기록이 없습니다.");
+                if (logs.Count == 0)
+                {
+                    Console.WriteLine("  판 기록이 없습니다.");
+                }
             }
-            catch (NotImplementedException ex) { Console.WriteLine($"  {ex.Message} 이 비어 있습니다."); }
-            catch (Exception ex) { Console.WriteLine($"  읽지 못했습니다 : {ex.GetType().Name}"); }
+            catch (NotImplementedException ex)
+            {
+                Console.WriteLine($"  {ex.Message} 이 비어 있습니다.");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"  읽지 못했습니다 : {ex.GetType().Name}");
+            }
         }
 
         private static async Task PrintReplayAsync(long matchId)
         {
-            if (!MongoStore.IsAvailable) { Console.WriteLine("  MongoDB 가 연결되어 있지 않습니다."); return; }
+            if (MongoStore.IsAvailable == false)
+            {
+                Console.WriteLine("  MongoDB 가 연결되어 있지 않습니다.");
+
+                return;
+            }
             try
             {
                 MatchLog? log = await MatchLogRepository.FindByMatchIdAsync(matchId);
-                if (log == null) { Console.WriteLine($"  판번호 {matchId} 의 로그가 없습니다."); return; }
+
+                if (log == null)
+                {
+                    Console.WriteLine($"  판번호 {matchId} 의 로그가 없습니다.");
+
+                    return;
+                }
 
                 Console.WriteLine($"판 {log.MatchId} · {log.StartedAt:u} ~ {log.EndedAt:u}");
+
                 foreach (var e in log.Events)
+                {
                     Console.WriteLine($"{e.Seq} {e.ElapsedMs}ms {e.Type} user_id={e.UserId} {e.Action} {e.Result}");
+                }
+
                 foreach (var p in log.Players)
+                {
                     Console.WriteLine($"{p.Ranking}위 {p.Nickname} 카드 {p.FinalCardCount}장");
+                }
             }
-            catch (NotImplementedException ex) { Console.WriteLine($"  {ex.Message} 가 비어 있습니다."); }
-            catch (Exception ex) { Console.WriteLine($"  읽지 못했습니다 : {ex.GetType().Name}"); }
+            catch (NotImplementedException ex)
+            {
+                Console.WriteLine($"  {ex.Message} 가 비어 있습니다.");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"  읽지 못했습니다 : {ex.GetType().Name}");
+            }
         }
 
         private static async Task PrintRankingAsync()
         {
-            if (!RedisCache.IsAvailable)
+            if (RedisCache.IsAvailable == false)
             {
                 Console.WriteLine("  Redis 가 연결되어 있지 않아 MySQL 에서 읽습니다.");
+
                 await PrintRankingFromDbAsync();
+
                 return;
             }
 
             try
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
+
                 var top = await RankingCache.TopAsync(10);
+
                 long total = await RankingCache.CountAsync();
+
                 sw.Stop();
 
                 Console.WriteLine($"  ── 랭킹 TOP 10 (Redis · {total}명 중 · {sw.Elapsed.TotalMilliseconds:0.0}ms) ──");
+
                 int rank = 0;
+
                 foreach (var e in top)
                     Console.WriteLine($"  {++rank}위 user_id={e.Element} {e.Score}승");
             }
             catch (NotImplementedException ex)
             {
                 Console.WriteLine($"  {ex.Message} 가 비어 있습니다. MySQL 에서 읽습니다.");
+
                 await PrintRankingFromDbAsync();
             }
             catch (Exception ex)
@@ -229,15 +327,18 @@ namespace HalliGalliServer
 
         private static async Task RebuildRankingAsync()
         {
-            if (!RedisCache.IsAvailable || !Db.IsAvailable)
+            if (RedisCache.IsAvailable == false || Db.IsAvailable == false)
             {
                 Console.WriteLine("  Redis 와 MySQL 이 둘 다 연결되어 있어야 합니다.");
+
                 return;
             }
             try
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
+
                 int n = await RankingCache.RebuildAsync();
+
                 Console.WriteLine($"  [랭킹] MySQL 에서 {n}명을 다시 채웠습니다 ({sw.ElapsedMilliseconds}ms)");
             }
             catch (Exception ex)
@@ -248,19 +349,23 @@ namespace HalliGalliServer
 
         private static async Task PrintRankingFromDbAsync()
         {
-            if (!Db.IsAvailable)
+            if (Db.IsAvailable == false)
             {
                 Console.WriteLine("  DB 없이 실행 중이라 랭킹이 없습니다.");
+
                 return;
             }
 
             try
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
+
                 var top = await RankingRepository.TopAsync(10);
+
                 sw.Stop();
 
                 Console.WriteLine($"  ── 랭킹 TOP 10 (MySQL · {sw.Elapsed.TotalMilliseconds:0.0}ms) ──");
+
                 for (int i = 0; i < top.Count; i++)
                     Console.WriteLine($"  {i+1}위 {top[i].Nickname} {top[i].Wins}승 ({top[i].GamesPlayed}판)");
             }
@@ -276,6 +381,7 @@ namespace HalliGalliServer
         public void RemoveSession(int playerId)
         {
             _sessions.TryRemove(playerId, out _);
+
             Console.WriteLine($"[현재 접속자] {_sessions.Count}명");
         }
 
@@ -299,12 +405,19 @@ namespace HalliGalliServer
             Console.OutputEncoding = System.Text.Encoding.UTF8;
 
             Console.ForegroundColor = ConsoleColor.Cyan;
+
             Console.WriteLine("╔════════════════════════════════════╗");
+
             Console.WriteLine("║      할리갈리 게임 서버            ║");
+
             Console.WriteLine("║      동양게임즈 서버개발팀           ║");
+
             Console.WriteLine("╠════════════════════════════════════╣");
+
             Console.WriteLine("║  TCP 7777 · 4인 카드 게임          ║");
+
             Console.WriteLine("╚════════════════════════════════════╝");
+
             Console.ResetColor();
 
             Console.WriteLine();
@@ -324,7 +437,9 @@ namespace HalliGalliServer
             catch (Exception ex)
             {
                 Console.WriteLine($"[서버 에러] {ex.Message}");
+
                 Console.WriteLine("아무 키나 누르면 종료합니다.");
+
                 Console.ReadKey();
             }
         }
